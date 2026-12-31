@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 import '../../models/quran_models.dart';
+import '../../services/audio_player_controller.dart';
 import '../../services/quran_detection_engine.dart';
 import '../../services/quran_repository.dart';
 import '../../theme/sami3a_theme.dart';
@@ -113,6 +114,7 @@ class _HifzStudioScreenState extends State<HifzStudioScreen> {
   Future<void> _toggleLoopPlay() async {
     if (_isPlayingLoop) {
       await _stopLoop();
+    await AudioPlayerController.instance.pause();
       return;
     }
     if (_currentAyah == null) return;
@@ -161,6 +163,7 @@ class _HifzStudioScreenState extends State<HifzStudioScreen> {
       return;
     }
     await _stopLoop();
+    await AudioPlayerController.instance.pause();
 
     final ok = await _speech.initialize(
       onError: (_) {

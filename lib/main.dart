@@ -7,6 +7,7 @@ import 'screens/learn_tab.dart';
 import 'screens/read_tab.dart';
 import 'screens/sami3a_tab.dart';
 import 'theme/sami3a_theme.dart';
+import 'widgets/mini_player_bar.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -90,80 +91,86 @@ class _MainNavigatorState extends State<MainNavigator> {
         ],
       ),
       bottomNavigationBar: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(18, 0, 18, 12),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(28),
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
-              child: Container(
-                height: 66,
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(28),
-                  color: const Color(0xFF0A162F).withValues(alpha: 0.82),
-                  border: Border.all(
-                    color: Colors.white.withValues(alpha: 0.12),
-                  ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.35),
-                      blurRadius: 24,
-                      offset: const Offset(0, 8),
-                    ),
-                  ],
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceAround,
-                  children: List.generate(_tabs.length, (i) {
-                    final selected = _currentIndex == i;
-                    final tab = _tabs[i];
-                    return Expanded(
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: () {
-                          HapticFeedback.selectionClick();
-                          setState(() => _currentIndex = i);
-                        },
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 220),
-                          margin: const EdgeInsets.symmetric(horizontal: 4, vertical: 7),
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(22),
-                            color: selected
-                                ? Sami3aColors.shazamBlue.withValues(alpha: 0.24)
-                                : Colors.transparent,
-                          ),
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Icon(
-                                tab.icon,
-                                size: 22,
-                                color: selected
-                                    ? Sami3aColors.shazamBlueBright
-                                    : Colors.white38,
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                tab.label,
-                                style: TextStyle(
-                                  fontSize: 10.5,
-                                  fontWeight:
-                                      selected ? FontWeight.w700 : FontWeight.w500,
-                                  color: selected ? Colors.white : Colors.white38,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const MiniPlayerBar(),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 0, 18, 12),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(28),
+                child: BackdropFilter(
+                  filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+                  child: Container(
+                    height: 66,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(28),
+                      color: const Color(0xFF0A162F).withValues(alpha: 0.82),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.12),
                       ),
-                    );
-                  }),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.35),
+                          blurRadius: 24,
+                          offset: const Offset(0, 8),
+                        ),
+                      ],
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceAround,
+                      children: List.generate(_tabs.length, (i) {
+                        final selected = _currentIndex == i;
+                        final tab = _tabs[i];
+                        return Expanded(
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () {
+                              HapticFeedback.selectionClick();
+                              setState(() => _currentIndex = i);
+                            },
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 220),
+                              margin: const EdgeInsets.symmetric(horizontal: 4, vertical: 7),
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(22),
+                                color: selected
+                                    ? Sami3aColors.shazamBlue.withValues(alpha: 0.24)
+                                    : Colors.transparent,
+                              ),
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(
+                                    tab.icon,
+                                    size: 22,
+                                    color: selected
+                                        ? Sami3aColors.shazamBlueBright
+                                        : Colors.white38,
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    tab.label,
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      fontWeight:
+                                          selected ? FontWeight.w700 : FontWeight.w500,
+                                      color: selected ? Colors.white : Colors.white38,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      }),
+                    ),
+                  ),
                 ),
               ),
             ),
-          ),
+          ],
         ),
       ),
     );

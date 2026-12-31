@@ -1,10 +1,10 @@
-import 'dart:async';
-import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../models/quran_models.dart';
+import '../services/audio_player_controller.dart';
 import '../services/quran_repository.dart';
 import '../theme/sami3a_theme.dart';
+import '../widgets/mini_player_bar.dart';
 
 /// Upgraded Audio / Récitateurs tab featuring ALL 248+ official MP3Quran reciters,
 /// 315+ Riwayat/Moshafs (Hafs, Warsh, Qalun, Mujawwad, Murattal), favorites,
@@ -693,6 +693,7 @@ class _AudioSurahListState extends State<AudioSurahList> {
 
     return Scaffold(
       backgroundColor: Sami3aColors.bgDeep,
+      bottomNavigationBar: const SafeArea(top: false, child: MiniPlayerBar()),
       appBar: AppBar(
         title: Column(
           children: [
@@ -906,104 +907,49 @@ class FullPlayerScreen extends StatefulWidget {
 
 class _FullPlayerScreenState extends State<FullPlayerScreen>
     with SingleTickerProviderStateMixin {
-  final AudioPlayer _player = AudioPlayer();
+  final AudioPlayerController _ctrl = AudioPlayerController.instance;
   late AnimationController _waveController;
 
-  late int _currentIndex;
-  bool _isPlaying = false;
-  bool _isBuffering = true;
-  bool _isLooping = false;
   bool _showLyrics = false;
-  double _playbackRate = 1.0;
-  Duration _duration = Duration.zero;
-  Duration _position = Duration.zero;
-
-  // Sleep Timer
-  Timer? _sleepTimer;
-  int _sleepSecondsRemaining = 0;
-  bool _stopAtEndOfSurah = false;
-
+  int? _loadedVersesSurahNumber;
   Future<List<Map<String, String>>>? _versesFuture;
 
-  SurahInfo get _surah => widget.surahs[_currentIndex];
-  ReciterMoshaf get _activeMoshaf => widget.moshaf ?? widget.reciter.primaryMoshaf;
+  SurahInfo get _surah =>
+      _ctrl.currentSurah ??
+      widget.surahs[widget.initialIndex.clamp(0, widget.surahs.length - 1)];
+  ReciterMoshaf get _activeMoshaf => _ctrl.moshaf ?? widget.moshaf ?? widget.reciter.primaryMoshaf;
+  ReciterInfo get _activeReciter => _ctrl.reciter ?? widget.reciter;
 
   @override
   void initState() {
     super.initState();
-    _currentIndex = widget.initialIndex.clamp(0, widget.surahs.length - 1);
     _waveController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1600),
     )..repeat();
 
-    _player.onDurationChanged.listen((d) {
-      if (mounted) setState(() => _duration = d);
-    });
-    _player.onPositionChanged.listen((p) {
-      if (mounted) setState(() => _position = p);
-    });
-    _player.onPlayerStateChanged.listen((s) {
-      if (mounted) {
-        setState(() {
-          _isPlaying = s == PlayerState.playing;
-          if (s == PlayerState.playing || s == PlayerState.paused || s == PlayerState.completed) {
-            _isBuffering = false;
-          }
-        });
-      }
-    });
-    _player.onPlayerComplete.listen((_) {
-      if (!mounted) return;
-      if (_stopAtEndOfSurah) {
-        setState(() => _stopAtEndOfSurah = false);
-        return;
-      }
-      if (_isLooping) {
-        _playCurrent();
-      } else if (_currentIndex + 1 < widget.surahs.length) {
-        setState(() => _currentIndex++);
-        _playCurrent();
-      }
-    });
-
-    _playCurrent();
+    _ctrl.addListener(_onPlayerChanged);
+    _ctrl.playQueue(
+      reciter: widget.reciter,
+      moshaf: widget.moshaf,
+      surahs: widget.surahs,
+      initialIndex: widget.initialIndex,
+    );
+    _syncVersesFuture();
   }
 
-  Future<void> _playCurrent() async {
-    setState(() {
-      _position = Duration.zero;
-      _duration = Duration.zero;
-      _isBuffering = true;
-      _versesFuture = QuranRepository.instance.fetchSurahVerses(_surah.number);
-    });
+  void _onPlayerChanged() {
+    if (!mounted) return;
+    _syncVersesFuture();
+    setState(() {});
+  }
 
-    QuranRepository.instance.updateLastListened(reciter: widget.reciter, surah: _surah);
-
-    try {
-      await _player.play(UrlSource(_activeMoshaf.surahAudioUrl(_surah.number)));
-      await _player.setPlaybackRate(_playbackRate);
-    } catch (_) {
-      if (mounted) {
-        setState(() => _isBuffering = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Impossible de charger ce flux audio.')),
-        );
-      }
+  void _syncVersesFuture() {
+    final sNum = _surah.number;
+    if (_loadedVersesSurahNumber != sNum) {
+      _loadedVersesSurahNumber = sNum;
+      _versesFuture = QuranRepository.instance.fetchSurahVerses(sNum);
     }
-  }
-
-  Future<void> _cycleSpeed() async {
-    const speeds = [0.75, 1.0, 1.25, 1.5];
-    final nextIdx = (speeds.indexOf(_playbackRate) + 1) % speeds.length;
-    setState(() => _playbackRate = speeds[nextIdx]);
-    await _player.setPlaybackRate(_playbackRate);
-  }
-
-  void _seekRelative(int deltaSeconds) {
-    final target = (_position.inSeconds + deltaSeconds)
-        .clamp(0, _duration.inSeconds > 0 ? _duration.inSeconds : 0);
-    _player.seek(Duration(seconds: target));
   }
 
   void _openSleepTimerSheet() {
@@ -1014,30 +960,6 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
       builder: (ctx) {
-        void setMinutes(int mins) {
-          _sleepTimer?.cancel();
-          setState(() {
-            _stopAtEndOfSurah = false;
-            _sleepSecondsRemaining = mins * 60;
-          });
-          if (mins > 0) {
-            _sleepTimer = Timer.periodic(const Duration(seconds: 1), (t) {
-              if (!mounted) {
-                t.cancel();
-                return;
-              }
-              if (_sleepSecondsRemaining <= 1) {
-                t.cancel();
-                _player.pause();
-                setState(() => _sleepSecondsRemaining = 0);
-              } else {
-                setState(() => _sleepSecondsRemaining--);
-              }
-            });
-          }
-          Navigator.pop(ctx);
-        }
-
         return SafeArea(
           child: Padding(
             padding: const EdgeInsets.all(20),
@@ -1054,27 +976,29 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
                   ListTile(
                     leading: const Icon(Icons.bedtime_rounded, color: Sami3aColors.shazamCyan),
                     title: Text('$mins minutes', style: const TextStyle(color: Colors.white)),
-                    onTap: () => setMinutes(mins),
+                    onTap: () {
+                      _ctrl.setSleepTimerMinutes(mins);
+                      Navigator.pop(ctx);
+                    },
                   ),
                 ListTile(
                   leading: const Icon(Icons.stop_circle_outlined, color: Sami3aColors.gold),
                   title: const Text('À la fin de la sourate',
                       style: TextStyle(color: Colors.white)),
                   onTap: () {
-                    _sleepTimer?.cancel();
-                    setState(() {
-                      _sleepSecondsRemaining = 0;
-                      _stopAtEndOfSurah = true;
-                    });
+                    _ctrl.setSleepAtEndOfSurah();
                     Navigator.pop(ctx);
                   },
                 ),
-                if (_sleepSecondsRemaining > 0 || _stopAtEndOfSurah)
+                if (_ctrl.hasSleepTimer)
                   ListTile(
                     leading: const Icon(Icons.close_rounded, color: Sami3aColors.coral),
                     title: const Text('Désactiver la minuterie',
                         style: TextStyle(color: Sami3aColors.coral)),
-                    onTap: () => setMinutes(0),
+                    onTap: () {
+                      _ctrl.cancelSleepTimer();
+                      Navigator.pop(ctx);
+                    },
                   ),
               ],
             ),
@@ -1086,9 +1010,9 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
 
   @override
   void dispose() {
-    _sleepTimer?.cancel();
+    _ctrl.removeListener(_onPlayerChanged);
     _waveController.dispose();
-    _player.dispose();
+    // Note: Do NOT stop _ctrl here so playback continues seamlessly in the MiniPlayerBar!
     super.dispose();
   }
 
@@ -1101,9 +1025,9 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
 
   @override
   Widget build(BuildContext context) {
-    final maxVal = _duration.inSeconds.toDouble();
-    final curVal = _position.inSeconds.toDouble().clamp(0.0, maxVal > 0 ? maxVal : 1.0);
-    final hasTimer = _sleepSecondsRemaining > 0 || _stopAtEndOfSurah;
+    final maxVal = _ctrl.duration.inSeconds.toDouble();
+    final curVal = _ctrl.position.inSeconds.toDouble().clamp(0.0, maxVal > 0 ? maxVal : 1.0);
+    final hasTimer = _ctrl.hasSleepTimer;
 
     return Scaffold(
       backgroundColor: Sami3aColors.bgDeep,
@@ -1124,10 +1048,11 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
             padding: const EdgeInsets.symmetric(horizontal: 22),
             child: Column(
               children: [
-                // Top Bar with Lyrics Toggle & Sleep Timer
+                // Top Bar with Minimize, Lyrics Toggle & Sleep Timer
                 Row(
                   children: [
                     IconButton(
+                      tooltip: 'Réduire en mini lecteur',
                       icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 32),
                       onPressed: () => Navigator.pop(context),
                     ),
@@ -1146,9 +1071,9 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
                           ),
                           if (hasTimer)
                             Text(
-                              _stopAtEndOfSurah
+                              _ctrl.stopAtEndOfSurah
                                   ? 'Arrêt fin de sourate'
-                                  : 'Sommeil : ${_fmt(Duration(seconds: _sleepSecondsRemaining))}',
+                                  : 'Sommeil : ${_fmt(Duration(seconds: _ctrl.sleepSecondsRemaining))}',
                               style: const TextStyle(
                                 color: Sami3aColors.gold,
                                 fontSize: 11,
@@ -1177,7 +1102,7 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
                   ],
                 ),
 
-                // Center Area: Artwork Card OR Live Scrolling Verses ("Paroles")
+                // Center Area: Artwork Card OR Live Scrolling Verses
                 Expanded(
                   child: AnimatedSwitcher(
                     duration: const Duration(milliseconds: 280),
@@ -1195,7 +1120,7 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
                 ),
                 const SizedBox(height: 3),
                 Text(
-                  widget.reciter.name,
+                  _activeReciter.name,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
@@ -1204,6 +1129,13 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
                     fontWeight: FontWeight.w600,
                   ),
                 ),
+                if (_ctrl.lastError != null) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    _ctrl.lastError!,
+                    style: const TextStyle(color: Sami3aColors.coral, fontSize: 12),
+                  ),
+                ],
                 const SizedBox(height: 14),
 
                 SliderTheme(
@@ -1218,16 +1150,16 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
                     activeColor: Sami3aColors.shazamBlueBright,
                     inactiveColor: Colors.white24,
                     onChanged: maxVal > 0
-                        ? (v) => _player.seek(Duration(seconds: v.toInt()))
+                        ? (v) => _ctrl.seek(Duration(seconds: v.toInt()))
                         : null,
                   ),
                 ),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text(_fmt(_position),
+                    Text(_fmt(_ctrl.position),
                         style: const TextStyle(color: Colors.white54, fontSize: 12)),
-                    Text(_fmt(_duration),
+                    Text(_fmt(_ctrl.duration),
                         style: const TextStyle(color: Colors.white54, fontSize: 12)),
                   ],
                 ),
@@ -1239,19 +1171,14 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
                   children: [
                     IconButton(
                       icon: const Icon(Icons.skip_previous_rounded, size: 32, color: Colors.white),
-                      onPressed: _currentIndex > 0
-                          ? () {
-                              setState(() => _currentIndex--);
-                              _playCurrent();
-                            }
-                          : null,
+                      onPressed: _ctrl.hasPrevious ? _ctrl.previous : null,
                     ),
                     IconButton(
                       icon: const Icon(Icons.replay_10_rounded, size: 28, color: Colors.white70),
-                      onPressed: () => _seekRelative(-10),
+                      onPressed: () => _ctrl.seekRelative(-10),
                     ),
                     GestureDetector(
-                      onTap: () => _isPlaying ? _player.pause() : _player.resume(),
+                      onTap: _ctrl.togglePlayPause,
                       child: Container(
                         width: 72,
                         height: 72,
@@ -1265,7 +1192,7 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
                             ),
                           ],
                         ),
-                        child: _isBuffering
+                        child: _ctrl.isBuffering
                             ? const Padding(
                                 padding: EdgeInsets.all(20),
                                 child: CircularProgressIndicator(
@@ -1274,7 +1201,7 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
                                 ),
                               )
                             : Icon(
-                                _isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                                _ctrl.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
                                 size: 40,
                                 color: Colors.white,
                               ),
@@ -1282,16 +1209,11 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
                     ),
                     IconButton(
                       icon: const Icon(Icons.forward_10_rounded, size: 28, color: Colors.white70),
-                      onPressed: () => _seekRelative(10),
+                      onPressed: () => _ctrl.seekRelative(10),
                     ),
                     IconButton(
                       icon: const Icon(Icons.skip_next_rounded, size: 32, color: Colors.white),
-                      onPressed: _currentIndex + 1 < widget.surahs.length
-                          ? () {
-                              setState(() => _currentIndex++);
-                              _playCurrent();
-                            }
-                          : null,
+                      onPressed: _ctrl.hasNext ? _ctrl.next : null,
                     ),
                   ],
                 ),
@@ -1305,9 +1227,9 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
                       IconButton(
                         icon: Icon(
                           Icons.repeat_rounded,
-                          color: _isLooping ? Sami3aColors.shazamCyan : Colors.white38,
+                          color: _ctrl.isLooping ? Sami3aColors.shazamCyan : Colors.white38,
                         ),
-                        onPressed: () => setState(() => _isLooping = !_isLooping),
+                        onPressed: _ctrl.toggleLoop,
                       ),
                       TextButton.icon(
                         onPressed: () => setState(() => _showLyrics = !_showLyrics),
@@ -1322,13 +1244,13 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
                         label: Text(_showLyrics ? 'Masquer versets' : 'Lire en écoutant'),
                       ),
                       TextButton(
-                        onPressed: _cycleSpeed,
+                        onPressed: _ctrl.cycleSpeed,
                         style: TextButton.styleFrom(
                           foregroundColor: Sami3aColors.goldSoft,
                           minimumSize: const Size(44, 36),
                         ),
                         child: Text(
-                          '${_playbackRate}x',
+                          '${_ctrl.playbackRate}x',
                           style: const TextStyle(fontWeight: FontWeight.w800),
                         ),
                       ),
@@ -1396,8 +1318,8 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
                   AnimatedBuilder(
                     animation: _waveController,
                     builder: (_, _) => AudioEqualizerBars(
-                      level: _isPlaying ? 0.85 : 0.1,
-                      active: _isPlaying,
+                      level: _ctrl.isPlaying ? 0.85 : 0.1,
+                      active: _ctrl.isPlaying,
                       phase: _waveController.value,
                       barCount: 9,
                     ),

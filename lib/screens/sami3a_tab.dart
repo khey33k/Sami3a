@@ -9,6 +9,7 @@ import 'package:http/http.dart' as http;
 import 'package:record/record.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 import '../models/quran_models.dart';
+import '../services/audio_player_controller.dart';
 import '../services/quran_repository.dart';
 import '../services/quran_whisper_service.dart';
 import '../services/reciter_fingerprint_service.dart';
@@ -128,6 +129,7 @@ class _Sami3aTabState extends State<Sami3aTab> with TickerProviderStateMixin {
   // =========================================================================
   Future<void> _startListening({bool autoMode = false}) async {
     if (_isWhisperRecording || _isAnalyzingAudio) return;
+    await AudioPlayerController.instance.pause();
 
     // If user selected Whisper IA mode (and not long-pressing for Auto-Sami3a), use Whisper recording!
     if (!autoMode && _repo.detectionMode == DetectionMode.whisperQuranAi) {
