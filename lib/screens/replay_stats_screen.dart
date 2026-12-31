@@ -102,6 +102,16 @@ class _Sami3aReplayScreenState extends State<Sami3aReplayScreen> {
                   children: [
                     Row(
                       children: [
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(8),
+                          child: Image.asset(
+                            'assets/sami3a_logo.png',
+                            width: 26,
+                            height: 26,
+                            fit: BoxFit.cover,
+                          ),
+                        ),
+                        const SizedBox(width: 9),
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                           decoration: BoxDecoration(

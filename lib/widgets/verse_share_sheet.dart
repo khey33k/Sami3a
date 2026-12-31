@@ -312,14 +312,29 @@ void showVerseShareSheet(
                                     ),
                                   ),
                                   const SizedBox(width: 8),
-                                  Text(
-                                    'SAMI3A',
-                                    style: TextStyle(
-                                      color: t.subColor.withValues(alpha: 0.65),
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w900,
-                                      letterSpacing: 2,
-                                    ),
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      ClipRRect(
+                                        borderRadius: BorderRadius.circular(5),
+                                        child: Image.asset(
+                                          'assets/sami3a_logo.png',
+                                          width: 18,
+                                          height: 18,
+                                          fit: BoxFit.cover,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Text(
+                                        'SAMI3A',
+                                        style: TextStyle(
+                                          color: t.subColor.withValues(alpha: 0.72),
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w900,
+                                          letterSpacing: 2,
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ],
                               ),

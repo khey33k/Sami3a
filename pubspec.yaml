@@ -62,6 +62,7 @@ flutter:
   uses-material-design: true
 
   assets:
+    - assets/sami3a_logo.png
     - assets/quran_offline.json
     - assets/reciters_offline.json
     - assets/reciters/

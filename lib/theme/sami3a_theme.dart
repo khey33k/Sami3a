@@ -327,8 +327,9 @@ class GlassCard extends StatelessWidget {
   }
 }
 
-/// Iconic Shazam-inspired Sami3a emblem painter:
-/// combines twin interlocking acoustic arcs with an open book & crescent silhouette.
+/// Iconic Shazam-inspired Sami3a emblem painter matching the flagship App Icon:
+/// minimalist luminous open Mushaf embraced by twin animated acoustic soundwaves
+/// and crowned by a warm champagne-gold crescent moon.
 class Sami3aEmblemPainter extends CustomPainter {
   final Color color;
   final double progress;
@@ -340,47 +341,132 @@ class Sami3aEmblemPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    final u = size.shortestSide;
     final cx = size.width / 2;
     final cy = size.height / 2;
-    final r = size.shortestSide * 0.34;
+    final bookY = cy + u * 0.075;
 
-    final arcPaint = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = size.shortestSide * 0.085
-      ..strokeCap = StrokeCap.round;
+    final phase = progress * 2 * pi;
+    final wave1Shift = sin(phase) * (u * 0.014);
+    final wave2Shift = sin(phase - 0.7) * (u * 0.018);
+    final crescentFloat = sin(phase) * (u * 0.010);
 
-    final shift = sin(progress * 2 * pi) * (size.shortestSide * 0.015);
-    final upperRect = Rect.fromCircle(
-      center: Offset(cx - r * 0.18, cy - r * 0.12 + shift),
-      radius: r * 0.72,
-    );
-    final lowerRect = Rect.fromCircle(
-      center: Offset(cx + r * 0.18, cy + r * 0.12 - shift),
-      radius: r * 0.72,
-    );
-
-    canvas.drawArc(upperRect, pi * 0.95, pi * 1.15, false, arcPaint);
-    canvas.drawArc(lowerRect, -pi * 0.05, pi * 1.15, false, arcPaint);
-
-    final innerPaint = Paint()
-      ..color = color.withValues(alpha: 0.92)
+    // 1. Minimalist Open Mushaf (Left & Right Symmetrical Curved Pages)
+    final pagePaint = Paint()
+      ..color = color.withValues(alpha: 0.96)
       ..style = PaintingStyle.fill;
 
-    final crescentCenter = Offset(cx, cy - r * 1.12);
-    final crescentRadius = size.shortestSide * 0.055;
+    final leftPage = Path()
+      ..moveTo(cx - u * 0.022, bookY - u * 0.125)
+      ..quadraticBezierTo(
+        cx - u * 0.11,
+        bookY - u * 0.195,
+        cx - u * 0.225,
+        bookY - u * 0.185,
+      )
+      ..lineTo(cx - u * 0.225, bookY + u * 0.105)
+      ..quadraticBezierTo(
+        cx - u * 0.105,
+        bookY + u * 0.115,
+        cx - u * 0.022,
+        bookY + u * 0.185,
+      )
+      ..close();
+
+    final rightPage = Path()
+      ..moveTo(cx + u * 0.022, bookY - u * 0.125)
+      ..quadraticBezierTo(
+        cx + u * 0.11,
+        bookY - u * 0.195,
+        cx + u * 0.225,
+        bookY - u * 0.185,
+      )
+      ..lineTo(cx + u * 0.225, bookY + u * 0.105)
+      ..quadraticBezierTo(
+        cx + u * 0.105,
+        bookY + u * 0.115,
+        cx + u * 0.022,
+        bookY + u * 0.185,
+      )
+      ..close();
+
+    canvas.drawPath(leftPage, pagePaint);
+    canvas.drawPath(rightPage, pagePaint);
+
+    // Outer Mushaf cradle cover stroke
+    final coverPaint = Paint()
+      ..color = color.withValues(alpha: 0.88)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = u * 0.036
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+
+    final coverPath = Path()
+      ..moveTo(cx - u * 0.275, bookY - u * 0.125)
+      ..lineTo(cx - u * 0.275, bookY + u * 0.155)
+      ..quadraticBezierTo(
+        cx - u * 0.115,
+        bookY + u * 0.17,
+        cx,
+        bookY + u * 0.245,
+      )
+      ..quadraticBezierTo(
+        cx + u * 0.115,
+        bookY + u * 0.17,
+        cx + u * 0.275,
+        bookY + u * 0.155,
+      )
+      ..lineTo(cx + u * 0.275, bookY - u * 0.125);
+    canvas.drawPath(coverPath, coverPaint);
+
+    // 2. Twin Concentric Shazam Acoustic Soundwaves (Left & Right)
+    final waveCenter = Offset(cx, bookY + u * 0.01);
+    final innerWavePaint = Paint()
+      ..color = color.withValues(alpha: 0.94)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = u * 0.042
+      ..strokeCap = StrokeCap.round;
+
+    final outerWavePaint = Paint()
+      ..color = Color.lerp(color, Sami3aColors.shazamCyan, 0.35)!.withValues(alpha: 0.82)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = u * 0.038
+      ..strokeCap = StrokeCap.round;
+
+    final rInner = Rect.fromCircle(center: waveCenter, radius: u * 0.365 + wave1Shift);
+    final rOuter = Rect.fromCircle(center: waveCenter, radius: u * 0.455 + wave2Shift);
+
+    // Left waves
+    canvas.drawArc(rInner, pi * 0.81, pi * 0.38, false, innerWavePaint);
+    canvas.drawArc(rOuter, pi * 0.78, pi * 0.44, false, outerWavePaint);
+    // Right waves
+    canvas.drawArc(rInner, -pi * 0.19, pi * 0.38, false, innerWavePaint);
+    canvas.drawArc(rOuter, -pi * 0.22, pi * 0.44, false, outerWavePaint);
+
+    // 3. Warm Champagne-Gold Crescent Moon poised above the Mushaf spine
+    final crescentCenter = Offset(cx, cy - u * 0.265 + crescentFloat);
+    final cr = u * 0.105;
     final crescentPath = Path()
-      ..addOval(Rect.fromCircle(center: crescentCenter, radius: crescentRadius));
+      ..addOval(Rect.fromCircle(center: crescentCenter, radius: cr));
     final cutoutPath = Path()
       ..addOval(Rect.fromCircle(
         center: Offset(
-          crescentCenter.dx + crescentRadius * 0.42,
-          crescentCenter.dy - crescentRadius * 0.22,
+          crescentCenter.dx + cr * 0.40,
+          crescentCenter.dy - cr * 0.34,
         ),
-        radius: crescentRadius * 0.82,
+        radius: cr * 0.84,
       ));
     final crescent = Path.combine(PathOperation.difference, crescentPath, cutoutPath);
-    canvas.drawPath(crescent, innerPaint);
+
+    final crescentPaint = Paint()
+      ..shader = LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: const [Color(0xFFFFEAAD), Color(0xFFF2BC52)],
+      ).createShader(Rect.fromCircle(center: crescentCenter, radius: cr))
+      ..style = PaintingStyle.fill;
+
+    canvas.drawPath(crescent, crescentPaint);
   }
 
   @override

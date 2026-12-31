@@ -1534,8 +1534,8 @@ class _Sami3aTabState extends State<Sami3aTab> with TickerProviderStateMixin {
                                         ),
                                       )
                                     : SizedBox(
-                                        width: 102,
-                                        height: 102,
+                                        width: 118,
+                                        height: 118,
                                         child: CustomPaint(
                                           painter: Sami3aEmblemPainter(
                                             color: Colors.white,
