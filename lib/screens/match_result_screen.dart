@@ -7,6 +7,7 @@ import '../models/quran_models.dart';
 import '../services/quran_repository.dart';
 import '../services/share_card_exporter.dart';
 import '../theme/sami3a_theme.dart';
+import '../widgets/reciter_avatar.dart';
 import 'audio_tab.dart';
 import 'read_tab.dart';
 
@@ -861,27 +862,39 @@ class _MatchResultScreenState extends State<MatchResultScreen> {
                 const SizedBox(height: 12),
                 Row(
                   children: [
-                    Container(
-                      width: 46,
-                      height: 46,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        gradient: const LinearGradient(
-                          colors: [Sami3aColors.emerald, Color(0xFF007A55)],
+                    Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        ReciterAvatar(
+                          reciter: reciterPred.topMatch.reciter,
+                          size: 54,
+                          circular: true,
+                          borderColor: Sami3aColors.emerald,
+                          borderWidth: 2,
                         ),
-                      ),
-                      child: Center(
-                        child: Text(
-                          '${reciterPred.topMatch.percent}%',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.w900,
-                            fontSize: 13,
+                        Positioned(
+                          right: -4,
+                          bottom: -4,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(10),
+                              color: Sami3aColors.emerald,
+                              border: Border.all(color: Sami3aColors.bgDeep, width: 1.5),
+                            ),
+                            child: Text(
+                              '${reciterPred.topMatch.percent}%',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w900,
+                                fontSize: 10,
+                              ),
+                            ),
                           ),
                         ),
-                      ),
+                      ],
                     ),
-                    const SizedBox(width: 12),
+                    const SizedBox(width: 14),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -918,7 +931,7 @@ class _MatchResultScreenState extends State<MatchResultScreen> {
                   ],
                 ),
                 if (reciterPred.alternatives.isNotEmpty) ...[
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 12),
                   Wrap(
                     spacing: 6,
                     runSpacing: 6,
@@ -926,15 +939,27 @@ class _MatchResultScreenState extends State<MatchResultScreen> {
                       return GestureDetector(
                         onTap: () => _openReciterPlayer(alt.reciter),
                         child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                          padding: const EdgeInsets.fromLTRB(5, 4, 10, 4),
                           decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(14),
+                            borderRadius: BorderRadius.circular(18),
                             color: Colors.white.withValues(alpha: 0.06),
                             border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
                           ),
-                          child: Text(
-                            '${alt.reciter.name} · ${alt.percent}%',
-                            style: const TextStyle(color: Colors.white70, fontSize: 11.5),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              ReciterAvatar(
+                                reciter: alt.reciter,
+                                size: 22,
+                                circular: true,
+                                borderWidth: 0.8,
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                '${alt.reciter.name} · ${alt.percent}%',
+                                style: const TextStyle(color: Colors.white70, fontSize: 11.5),
+                              ),
+                            ],
                           ),
                         ),
                       );

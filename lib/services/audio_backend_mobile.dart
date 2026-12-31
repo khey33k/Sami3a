@@ -47,6 +47,8 @@ class _MobileAudioBackend implements Sami3aAudioBackend {
     required String title,
     required String artist,
     required String album,
+    String? artworkAsset,
+    String? artworkUrl,
     double playbackRate = 1.0,
   }) async {
     _bufCtrl.add(true);

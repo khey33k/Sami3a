@@ -51,6 +51,9 @@ class AudioPlayerController extends ChangeNotifier {
 
     _backend.onPlayingChanged.listen((playing) {
       _isPlaying = playing;
+      if (playing) {
+        _lastError = null;
+      }
       notifyListeners();
     });
 
@@ -224,6 +227,8 @@ class AudioPlayerController extends ChangeNotifier {
       title: title,
       artist: activeReciter.name,
       album: 'Sami3a · ${activeMoshaf.name}',
+      artworkAsset: activeReciter.photoAsset,
+      artworkUrl: activeReciter.photoUrl,
       playbackRate: _playbackRate,
     ));
 
@@ -252,6 +257,8 @@ class AudioPlayerController extends ChangeNotifier {
           title: title,
           artist: activeReciter.name,
           album: 'Sami3a · ${activeMoshaf.name}',
+          artworkAsset: activeReciter.photoAsset,
+          artworkUrl: activeReciter.photoUrl,
           playbackRate: _playbackRate,
         );
         if (gen == _loadGeneration && resumePos.inMilliseconds > 300) {

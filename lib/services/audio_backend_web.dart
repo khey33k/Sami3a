@@ -117,10 +117,18 @@ class _WebBackgroundAudioBackend implements Sami3aAudioBackend {
     required String title,
     required String artist,
     required String album,
+    String? artworkAsset,
+    String? artworkUrl,
     double playbackRate = 1.0,
   }) async {
     _bufCtrl.add(true);
-    _updateMediaSessionMetadata(title: title, artist: artist, album: album);
+    _updateMediaSessionMetadata(
+      title: title,
+      artist: artist,
+      album: album,
+      artworkAsset: artworkAsset,
+      artworkUrl: artworkUrl,
+    );
     try {
       _audio.src = url;
       _audio.playbackRate = playbackRate;
@@ -216,15 +224,32 @@ class _WebBackgroundAudioBackend implements Sami3aAudioBackend {
     required String title,
     required String artist,
     required String album,
+    String? artworkAsset,
+    String? artworkUrl,
   }) {
     final ms = _mediaSession;
     if (ms == null) return;
     try {
-      final base = web.document.baseURI;
-      final icon512 = Uri.parse(base).resolve('icons/Icon-512.png').toString();
-      final icon192 = Uri.parse(base).resolve('icons/Icon-192.png').toString();
+      final base = Uri.parse(web.document.baseURI);
+      final icon512 = base.resolve('icons/Icon-512.png').toString();
+      final icon192 = base.resolve('icons/Icon-192.png').toString();
 
-      final artwork = [
+      final artwork = <Map<String, String>>[];
+      if (artworkAsset != null && artworkAsset.isNotEmpty) {
+        final resolved = base.resolve('assets/$artworkAsset').toString();
+        artwork.add({
+          'src': resolved,
+          'sizes': '220x220',
+          'type': 'image/jpeg',
+        });
+      } else if (artworkUrl != null && artworkUrl.isNotEmpty) {
+        artwork.add({
+          'src': artworkUrl,
+          'sizes': '220x220',
+          'type': 'image/jpeg',
+        });
+      }
+      artwork.addAll([
         {
           'src': icon192,
           'sizes': '192x192',
@@ -235,7 +260,7 @@ class _WebBackgroundAudioBackend implements Sami3aAudioBackend {
           'sizes': '512x512',
           'type': 'image/png',
         },
-      ];
+      ]);
 
       final metaCtor = globalContext.getProperty('MediaMetadata'.toJS);
       if (metaCtor != null && !metaCtor.isUndefinedOrNull) {

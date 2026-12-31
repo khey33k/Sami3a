@@ -64,6 +64,7 @@ flutter:
   assets:
     - assets/quran_offline.json
     - assets/reciters_offline.json
+    - assets/reciters/
 
   fonts:
     - family: Amiri

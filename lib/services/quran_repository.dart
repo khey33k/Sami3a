@@ -484,7 +484,13 @@ class QuranRepository extends ChangeNotifier {
       } catch (_) {}
     }
 
-    // Live refresh from MP3Quran v3 API
+    // Live refresh from MP3Quran v3 API (preserving bundled reciter portraits)
+    final knownPhotos = <int, ({String? asset, String? url})>{};
+    for (final existing in (_allRecitersCache ?? const <ReciterInfo>[])) {
+      if (existing.hasPhoto) {
+        knownPhotos[existing.id] = (asset: existing.photoAsset, url: existing.photoUrl);
+      }
+    }
     try {
       final results = await Future.wait([
         http
@@ -525,6 +531,7 @@ class QuranRepository extends ChangeNotifier {
             ));
           }
           if (moshafs.isEmpty) continue;
+          final photo = knownPhotos[id];
           parsed.add(ReciterInfo(
             id: id,
             key: 'mp3q_$id',
@@ -532,6 +539,8 @@ class QuranRepository extends ChangeNotifier {
             nameArabic: arMap[id] ?? '',
             style: moshafs.first.name,
             server: moshafs.first.serverUrl,
+            photoAsset: photo?.asset,
+            photoUrl: photo?.url,
             moshafs: moshafs,
           ));
         }

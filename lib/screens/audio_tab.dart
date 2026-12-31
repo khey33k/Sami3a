@@ -6,6 +6,7 @@ import '../services/audio_player_controller.dart';
 import '../services/quran_repository.dart';
 import '../theme/sami3a_theme.dart';
 import '../widgets/mini_player_bar.dart';
+import '../widgets/reciter_avatar.dart';
 
 /// Rich curated Apple-Music-style ambient palettes mapped deterministically per Surah / Reciter.
 List<Color> surahPalette(int seed) {
@@ -197,59 +198,93 @@ class _AudioTabState extends State<AudioTab> {
 
                 // Resume Last Listened Banner
                 if (_repo.lastListened != null && all.isNotEmpty)
-                  GlassCard(
-                    isHighlighted: true,
-                    highlightColor: Sami3aColors.shazamBlueBright,
-                    margin: const EdgeInsets.fromLTRB(16, 4, 16, 6),
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-                    onTap: () => _resumeLastListened(all),
-                    child: Row(
-                      children: [
-                        Container(
-                          width: 40,
-                          height: 40,
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(12),
-                            gradient: const LinearGradient(
-                              colors: [
-                                Sami3aColors.shazamBlueBright,
-                                Sami3aColors.shazamBlueDeep,
-                              ],
+                  Builder(
+                    builder: (_) {
+                      final lastReciter = all
+                          .where((r) => r.id == _repo.lastListened!.reciterId)
+                          .firstOrNull;
+                      return GlassCard(
+                        isHighlighted: true,
+                        highlightColor: Sami3aColors.shazamBlueBright,
+                        margin: const EdgeInsets.fromLTRB(16, 4, 16, 6),
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                        onTap: () => _resumeLastListened(all),
+                        child: Row(
+                          children: [
+                            if (lastReciter != null)
+                              SizedBox(
+                                width: 44,
+                                height: 44,
+                                child: Stack(
+                                  fit: StackFit.expand,
+                                  children: [
+                                    ReciterAvatar(
+                                      reciter: lastReciter,
+                                      size: 44,
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                    ClipRRect(
+                                      borderRadius: BorderRadius.circular(12),
+                                      child: Container(
+                                        color: Colors.black.withValues(alpha: 0.30),
+                                        child: const Icon(
+                                          Icons.play_arrow_rounded,
+                                          color: Colors.white,
+                                          size: 24,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              )
+                            else
+                              Container(
+                                width: 44,
+                                height: 44,
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(12),
+                                  gradient: const LinearGradient(
+                                    colors: [
+                                      Sami3aColors.shazamBlueBright,
+                                      Sami3aColors.shazamBlueDeep,
+                                    ],
+                                  ),
+                                ),
+                                child: const Icon(Icons.play_arrow_rounded,
+                                    color: Colors.white, size: 24),
+                              ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text(
+                                    'REPRENDRE L\'ÉCOUTE',
+                                    style: TextStyle(
+                                      color: Sami3aColors.shazamCyan,
+                                      fontSize: 9.5,
+                                      fontWeight: FontWeight.w800,
+                                      letterSpacing: 1.2,
+                                    ),
+                                  ),
+                                  Text(
+                                    '${_repo.lastListened!.surahName} · ${_repo.lastListened!.reciterName}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 13.5,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
-                          ),
-                          child: const Icon(Icons.play_arrow_rounded,
-                              color: Colors.white, size: 24),
+                            const Icon(Icons.chevron_right_rounded, color: Colors.white54),
+                          ],
                         ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text(
-                                'REPRENDRE L\'ÉCOUTE',
-                                style: TextStyle(
-                                  color: Sami3aColors.shazamCyan,
-                                  fontSize: 9.5,
-                                  fontWeight: FontWeight.w800,
-                                  letterSpacing: 1.2,
-                                ),
-                              ),
-                              Text(
-                                '${_repo.lastListened!.surahName} · ${_repo.lastListened!.reciterName}',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 13.5,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const Icon(Icons.chevron_right_rounded, color: Colors.white54),
-                      ],
-                    ),
+                      );
+                    },
                   ),
 
                 // Apple Music Search Pill
@@ -403,7 +438,7 @@ class _AudioTabState extends State<AudioTab> {
           ),
         ),
         SizedBox(
-          height: 186,
+          height: 196,
           child: ListView.builder(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: 14),
@@ -417,101 +452,120 @@ class _AudioTabState extends State<AudioTab> {
                   MaterialPageRoute(builder: (_) => AudioSurahList(reciter: r)),
                 ),
                 child: Container(
-                  width: 144,
+                  width: 148,
                   margin: const EdgeInsets.symmetric(horizontal: 6),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      // Square Apple Music Cover Tile
-                      Container(
-                        width: 144,
-                        height: 132,
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(18),
-                          gradient: LinearGradient(
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                            colors: pal,
-                          ),
-                          boxShadow: [
-                            BoxShadow(
-                              color: pal.first.withValues(alpha: 0.35),
-                              blurRadius: 16,
-                              offset: const Offset(0, 8),
+                      // Square Apple Music Cover Tile with real Reciter Portrait
+                      SizedBox(
+                        width: 148,
+                        height: 142,
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            ReciterAvatar(
+                              reciter: r,
+                              width: 148,
+                              height: 142,
+                              borderRadius: BorderRadius.circular(20),
+                              borderColor: Colors.white.withValues(alpha: 0.22),
+                              shadows: [
+                                BoxShadow(
+                                  color: pal.first.withValues(alpha: 0.34),
+                                  blurRadius: 16,
+                                  offset: const Offset(0, 8),
+                                ),
+                              ],
                             ),
-                          ],
-                          border: Border.all(color: Colors.white.withValues(alpha: 0.18)),
-                        ),
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(18),
-                          child: Stack(
-                            children: [
-                              Positioned.fill(
-                                child: CustomPaint(
-                                  painter: IslamicStarPatternPainter(
-                                    color: Colors.white.withValues(alpha: 0.1),
+                            // Cinematic gradient scrim so badges & calligraphy pop clearly over portraits
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(20),
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  gradient: LinearGradient(
+                                    begin: Alignment.topCenter,
+                                    end: Alignment.bottomCenter,
+                                    colors: [
+                                      Colors.black.withValues(alpha: 0.28),
+                                      Colors.transparent,
+                                      Colors.black.withValues(alpha: 0.80),
+                                    ],
+                                    stops: const [0.0, 0.42, 1.0],
                                   ),
                                 ),
                               ),
-                              Padding(
-                                padding: const EdgeInsets.all(12),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    Row(
-                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                      children: [
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(
-                                              horizontal: 7, vertical: 2),
-                                          decoration: BoxDecoration(
-                                            borderRadius: BorderRadius.circular(8),
-                                            color: Colors.black.withValues(alpha: 0.28),
-                                          ),
-                                          child: Text(
-                                            '${r.maxSurahCount} s.',
-                                            style: const TextStyle(
-                                              color: Sami3aColors.goldSoft,
-                                              fontSize: 10,
-                                              fontWeight: FontWeight.w800,
-                                            ),
+                            ),
+                            Padding(
+                              padding: const EdgeInsets.all(10),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Row(
+                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 7, vertical: 3),
+                                        decoration: BoxDecoration(
+                                          borderRadius: BorderRadius.circular(9),
+                                          color: Colors.black.withValues(alpha: 0.50),
+                                          border: Border.all(
+                                            color: Colors.white.withValues(alpha: 0.16),
                                           ),
                                         ),
-                                        Container(
-                                          width: 28,
-                                          height: 28,
-                                          decoration: BoxDecoration(
-                                            shape: BoxShape.circle,
-                                            color: Colors.white.withValues(alpha: 0.22),
-                                          ),
-                                          child: const Icon(Icons.play_arrow_rounded,
-                                              color: Colors.white, size: 18),
-                                        ),
-                                      ],
-                                    ),
-                                    if (r.nameArabic.isNotEmpty)
-                                      Align(
-                                        alignment: Alignment.bottomRight,
                                         child: Text(
-                                          r.nameArabic,
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
-                                          textDirection: TextDirection.rtl,
+                                          '${r.maxSurahCount} s.',
                                           style: const TextStyle(
-                                            fontFamily: Sami3aTypography.arabicUiFontFamily,
-                                            fontSize: 17,
-                                            color: Colors.white,
-                                            fontWeight: FontWeight.w700,
-                                            height: 1.25,
+                                            color: Sami3aColors.goldSoft,
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w800,
                                           ),
                                         ),
                                       ),
-                                  ],
-                                ),
+                                      Container(
+                                        width: 30,
+                                        height: 30,
+                                        decoration: BoxDecoration(
+                                          shape: BoxShape.circle,
+                                          color: Colors.black.withValues(alpha: 0.42),
+                                          border: Border.all(
+                                            color: Colors.white.withValues(alpha: 0.35),
+                                          ),
+                                        ),
+                                        child: const Icon(Icons.play_arrow_rounded,
+                                            color: Colors.white, size: 19),
+                                      ),
+                                    ],
+                                  ),
+                                  if (r.nameArabic.isNotEmpty)
+                                    Align(
+                                      alignment: Alignment.bottomRight,
+                                      child: Text(
+                                        r.nameArabic,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        textDirection: TextDirection.rtl,
+                                        style: const TextStyle(
+                                          fontFamily: Sami3aTypography.arabicUiFontFamily,
+                                          fontSize: 16.5,
+                                          color: Colors.white,
+                                          fontWeight: FontWeight.w700,
+                                          height: 1.2,
+                                          shadows: [
+                                            Shadow(
+                                              color: Colors.black87,
+                                              blurRadius: 8,
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                ],
                               ),
-                            ],
-                          ),
+                            ),
+                          ],
                         ),
                       ),
                       const SizedBox(height: 7),
@@ -561,39 +615,21 @@ class _AudioTabState extends State<AudioTab> {
     if (reciter.hasWarsh) badges.add('Warsh');
     if (reciter.hasMujawwad) badges.add('Mujawwad');
     if (reciter.moshafs.length > 1) badges.add('${reciter.moshafs.length} versions');
-    final pal = surahPalette(reciter.id);
 
     return GlassCard(
       onTap: () => Navigator.push(
         ctx,
         MaterialPageRoute(builder: (_) => AudioSurahList(reciter: reciter)),
       ),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
       child: Row(
         children: [
-          Container(
-            width: 46,
-            height: 46,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(14),
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: isFav
-                    ? const [Sami3aColors.gold, Color(0xFFB57A10)]
-                    : [pal[0], pal[1]],
-              ),
-            ),
-            child: Center(
-              child: Text(
-                reciter.name.isNotEmpty ? reciter.name[0].toUpperCase() : 'Q',
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.w900,
-                  fontSize: 18,
-                ),
-              ),
-            ),
+          ReciterAvatar(
+            reciter: reciter,
+            size: 52,
+            borderRadius: BorderRadius.circular(15),
+            highlighted: isFav,
+            borderWidth: isFav ? 1.8 : 1.0,
           ),
           const SizedBox(width: 14),
           Expanded(
@@ -801,6 +837,74 @@ class _AudioSurahListState extends State<AudioSurahList> {
       ),
       body: Column(
         children: [
+          // Apple Music Artist Hero Banner
+          GlassCard(
+            margin: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+            padding: const EdgeInsets.all(14),
+            child: Row(
+              children: [
+                ReciterAvatar(
+                  reciter: widget.reciter,
+                  size: 72,
+                  borderRadius: BorderRadius.circular(18),
+                  highlighted: isFav,
+                  borderWidth: 1.5,
+                  shadows: [
+                    BoxShadow(
+                      color: surahPalette(widget.reciter.id).first.withValues(alpha: 0.35),
+                      blurRadius: 16,
+                      offset: const Offset(0, 6),
+                    ),
+                  ],
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        widget.reciter.name,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 17,
+                          fontWeight: FontWeight.w800,
+                          height: 1.2,
+                        ),
+                      ),
+                      if (widget.reciter.nameArabic.isNotEmpty) ...[
+                        const SizedBox(height: 3),
+                        Text(
+                          widget.reciter.nameArabic,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontFamily: Sami3aTypography.arabicUiFontFamily,
+                            fontSize: 16,
+                            color: Sami3aColors.goldSoft,
+                            height: 1.25,
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 5),
+                      Text(
+                        '${_activeMoshaf.name} · ${_activeMoshaf.surahTotal} sourates',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Sami3aColors.shazamCyan,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+
           if (_moshafs.length > 1)
             SizedBox(
               height: 44,
@@ -816,14 +920,6 @@ class _AudioSurahListState extends State<AudioSurahList> {
                     onTap: () => setState(() => _selectedMoshafIdx = i),
                   );
                 },
-              ),
-            )
-          else
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-              child: Text(
-                '${_activeMoshaf.name} · ${_activeMoshaf.surahTotal} sourates disponibles',
-                style: const TextStyle(color: Sami3aColors.shazamCyan, fontSize: 12),
               ),
             ),
 
@@ -1286,24 +1382,11 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
                       onPressed: () => Navigator.pop(context),
                     ),
                     if (_showLyrics) ...[
-                      Container(
-                        width: 40,
-                        height: 40,
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(11),
-                          gradient: LinearGradient(colors: [palette[0], palette[1]]),
-                          border: Border.all(color: Colors.white.withValues(alpha: 0.2)),
-                        ),
-                        child: Center(
-                          child: Text(
-                            '${_surah.number}',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontWeight: FontWeight.w900,
-                              fontSize: 14,
-                            ),
-                          ),
-                        ),
+                      ReciterAvatar(
+                        reciter: _activeReciter,
+                        size: 42,
+                        borderRadius: BorderRadius.circular(11),
+                        borderColor: Colors.white.withValues(alpha: 0.28),
                       ),
                       const SizedBox(width: 11),
                       Expanded(
@@ -1849,60 +1932,71 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
       key: const ValueKey('apple_music_artwork'),
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        // Signature Apple Music spring scale artwork (1.0 playing -> 0.88 paused)
+        // Signature Apple Music spring scale artwork with Reciter Portrait + Surah Calligraphy
         AnimatedScale(
           scale: _ctrl.isPlaying ? 1.0 : 0.88,
           duration: const Duration(milliseconds: 420),
           curve: Curves.easeOutBack,
-          child: Container(
-            width: 248,
-            height: 248,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(28),
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [palette[0], palette[1], palette[2]],
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: _ctrl.isPlaying ? 0.52 : 0.25),
-                  blurRadius: _ctrl.isPlaying ? 42 : 20,
-                  offset: const Offset(0, 18),
+          child: SizedBox(
+            width: 256,
+            height: 256,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                ReciterAvatar(
+                  reciter: _activeReciter,
+                  size: 256,
+                  borderRadius: BorderRadius.circular(28),
+                  borderColor: Colors.white.withValues(alpha: 0.24),
+                  borderWidth: 1.4,
+                  shadows: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: _ctrl.isPlaying ? 0.54 : 0.28),
+                      blurRadius: _ctrl.isPlaying ? 42 : 22,
+                      offset: const Offset(0, 18),
+                    ),
+                  ],
                 ),
-              ],
-              border: Border.all(color: Colors.white.withValues(alpha: 0.22)),
-            ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(28),
-              child: Stack(
-                alignment: Alignment.center,
-                children: [
-                  Positioned.fill(
-                    child: CustomPaint(
-                      painter: IslamicStarPatternPainter(
-                        color: Colors.white.withValues(alpha: 0.11),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(28),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          Colors.black.withValues(alpha: 0.14),
+                          Colors.black.withValues(alpha: 0.22),
+                          palette[2].withValues(alpha: 0.88),
+                        ],
+                        stops: const [0.0, 0.48, 1.0],
                       ),
                     ),
                   ),
-                  Column(
-                    mainAxisSize: MainAxisSize.min,
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.end,
                     children: [
                       Text(
                         _surah.nameArabic,
                         style: const TextStyle(
                           fontFamily: Sami3aTypography.arabicUiFontFamily,
                           color: Sami3aColors.goldSoft,
-                          fontSize: 40,
+                          fontSize: 34,
                           fontWeight: FontWeight.bold,
-                          height: 1.35,
+                          height: 1.25,
+                          shadows: [
+                            Shadow(color: Colors.black87, blurRadius: 12),
+                          ],
                         ),
                       ),
-                      const SizedBox(height: 14),
+                      const SizedBox(height: 8),
                       AnimatedBuilder(
                         animation: _waveController,
                         builder: (_, _) => AudioEqualizerBars(
-                          level: _ctrl.isPlaying ? 0.85 : 0.12,
+                          level: _ctrl.isPlaying ? 0.85 : 0.14,
                           active: _ctrl.isPlaying,
                           phase: _waveController.value,
                           barCount: 9,
@@ -1911,8 +2005,8 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
                       ),
                     ],
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),

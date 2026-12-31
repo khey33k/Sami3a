@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../screens/audio_tab.dart';
 import '../services/audio_player_controller.dart';
 import '../theme/sami3a_theme.dart';
+import 'reciter_avatar.dart';
 
 /// Persistent Apple-Music-style Floating Mini-Player + Live Current Verse Ribbon
 /// docked right above the bottom navigation bar across all tabs.
@@ -237,46 +238,57 @@ class _MiniPlayerBarState extends State<MiniPlayerBar>
                             padding: const EdgeInsets.fromLTRB(10, 8, 6, 8),
                             child: Row(
                               children: [
-                                // Apple Music Mini Cover Tile
-                                Container(
+                                // Apple Music Mini Cover Tile with Reciter Portrait
+                                SizedBox(
                                   width: 44,
                                   height: 44,
-                                  decoration: BoxDecoration(
-                                    borderRadius: BorderRadius.circular(12),
-                                    gradient: LinearGradient(
-                                      begin: Alignment.topLeft,
-                                      end: Alignment.bottomRight,
-                                      colors: surahPalette(surah.number),
-                                    ),
-                                    boxShadow: [
-                                      BoxShadow(
-                                        color: surahPalette(surah.number)
-                                            .first
-                                            .withValues(alpha: 0.4),
-                                        blurRadius: 10,
+                                  child: Stack(
+                                    fit: StackFit.expand,
+                                    children: [
+                                      ReciterAvatar(
+                                        reciter: reciter,
+                                        size: 44,
+                                        borderRadius: BorderRadius.circular(12),
+                                        shadows: [
+                                          BoxShadow(
+                                            color: surahPalette(surah.number)
+                                                .first
+                                                .withValues(alpha: 0.4),
+                                            blurRadius: 10,
+                                          ),
+                                        ],
                                       ),
-                                    ],
-                                  ),
-                                  child: Center(
-                                    child: ctrl.isBuffering
-                                        ? const SizedBox(
-                                            width: 18,
-                                            height: 18,
-                                            child: CircularProgressIndicator(
-                                              color: Colors.white,
-                                              strokeWidth: 2,
+                                      if (ctrl.isBuffering || ctrl.isPlaying)
+                                        ClipRRect(
+                                          borderRadius: BorderRadius.circular(12),
+                                          child: Container(
+                                            color: Colors.black.withValues(
+                                              alpha: ctrl.isBuffering ? 0.48 : 0.34,
                                             ),
-                                          )
-                                        : AnimatedBuilder(
-                                            animation: _pulseController,
-                                            builder: (_, _) => AudioEqualizerBars(
-                                              level: ctrl.isPlaying ? 0.85 : 0.15,
-                                              active: ctrl.isPlaying,
-                                              phase: _pulseController.value,
-                                              barCount: 5,
-                                              color: Colors.white,
+                                            child: Center(
+                                              child: ctrl.isBuffering
+                                                  ? const SizedBox(
+                                                      width: 18,
+                                                      height: 18,
+                                                      child: CircularProgressIndicator(
+                                                        color: Colors.white,
+                                                        strokeWidth: 2,
+                                                      ),
+                                                    )
+                                                  : AnimatedBuilder(
+                                                      animation: _pulseController,
+                                                      builder: (_, _) => AudioEqualizerBars(
+                                                        level: 0.85,
+                                                        active: true,
+                                                        phase: _pulseController.value,
+                                                        barCount: 4,
+                                                        color: Colors.white,
+                                                      ),
+                                                    ),
                                             ),
                                           ),
+                                        ),
+                                    ],
                                   ),
                                 ),
                                 const SizedBox(width: 11),
@@ -313,15 +325,29 @@ class _MiniPlayerBarState extends State<MiniPlayerBar>
                                         ],
                                       ),
                                       const SizedBox(height: 1),
-                                      Text(
-                                        '${reciter.name} · ${_fmt(ctrl.position)}${ctrl.duration > Duration.zero ? ' / ${_fmt(ctrl.duration)}' : ''}',
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
-                                          color: Colors.white60,
-                                          fontSize: 11.5,
-                                          fontWeight: FontWeight.w500,
-                                        ),
+                                      Row(
+                                        children: [
+                                          Flexible(
+                                            child: Text(
+                                              reciter.name,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                color: Colors.white60,
+                                                fontSize: 11.5,
+                                                fontWeight: FontWeight.w500,
+                                              ),
+                                            ),
+                                          ),
+                                          Text(
+                                            ' · ${_fmt(ctrl.position)}',
+                                            style: const TextStyle(
+                                              color: Sami3aColors.shazamCyan,
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                        ],
                                       ),
                                     ],
                                   ),

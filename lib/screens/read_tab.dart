@@ -829,6 +829,16 @@ class _ReaderScreenState extends State<ReaderScreen> {
                       runSpacing: 6,
                       children: kReaderAudioReciters.map((r) {
                         return ChoiceChip(
+                          avatar: ClipOval(
+                            child: Image.asset(
+                              r.photoAsset,
+                              width: 24,
+                              height: 24,
+                              fit: BoxFit.cover,
+                              alignment: Alignment.topCenter,
+                              errorBuilder: (_, _, _) => const Icon(Icons.person_rounded, size: 16),
+                            ),
+                          ),
                           label: Text(r.shortName),
                           selected: _audioEdition == r.edition,
                           onSelected: (_) {

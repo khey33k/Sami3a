@@ -267,6 +267,8 @@ class ReciterInfo {
   final String nameArabic;
   final String style;
   final String server;
+  final String? photoAsset;
+  final String? photoUrl;
   final List<ReciterMoshaf> moshafs;
   final double typicalWpm; // average words per minute
   final double typicalDynamicRange; // 0..1 expressive variance
@@ -279,11 +281,17 @@ class ReciterInfo {
     this.nameArabic = '',
     required this.style,
     required this.server,
+    this.photoAsset,
+    this.photoUrl,
     this.moshafs = const [],
     this.typicalWpm = 72,
     this.typicalDynamicRange = 0.5,
     this.typicalPauseRatio = 0.25,
   });
+
+  bool get hasPhoto =>
+      (photoAsset != null && photoAsset!.isNotEmpty) ||
+      (photoUrl != null && photoUrl!.isNotEmpty);
 
   ReciterMoshaf get primaryMoshaf {
     if (moshafs.isNotEmpty) return moshafs.first;
@@ -333,6 +341,8 @@ class ReciterInfo {
       nameArabic: (j['ar'] as String?) ?? '',
       style: first?.name ?? 'Hafs',
       server: first?.serverUrl ?? '',
+      photoAsset: j['img'] as String?,
+      photoUrl: j['imgUrl'] as String?,
       moshafs: mList,
     );
   }
@@ -349,12 +359,14 @@ class ReaderAudioReciter {
   final String everyAyahFolder;
   final String name;
   final String shortName;
+  final String photoAsset;
 
   const ReaderAudioReciter({
     required this.edition,
     required this.everyAyahFolder,
     required this.name,
     required this.shortName,
+    required this.photoAsset,
   });
 
   String ayahAudioUrl(int surahNumber, int ayahNumber) {
@@ -385,36 +397,42 @@ const List<ReaderAudioReciter> kReaderAudioReciters = [
     everyAyahFolder: 'Alafasy_128kbps',
     name: 'Mishary Rashid Alafasy',
     shortName: 'Alafasy',
+    photoAsset: 'assets/reciters/123.jpg',
   ),
   ReaderAudioReciter(
     edition: 'ar.husary',
     everyAyahFolder: 'Husary_128kbps',
     name: 'Mahmoud Khalil Al-Husary',
     shortName: 'Al-Husary',
+    photoAsset: 'assets/reciters/118.jpg',
   ),
   ReaderAudioReciter(
     edition: 'ar.minshawi',
     everyAyahFolder: 'Minshawy_Murattal_128kbps',
     name: 'Mohamed Siddiq Al-Minshawi',
     shortName: 'Al-Minshawi',
+    photoAsset: 'assets/reciters/112.jpg',
   ),
   ReaderAudioReciter(
     edition: 'ar.abdulbasitmurattal',
     everyAyahFolder: 'Abdul_Basit_Murattal_192kbps',
     name: 'Abdul Basit (Murattal)',
     shortName: 'Abdul Basit',
+    photoAsset: 'assets/reciters/51.jpg',
   ),
   ReaderAudioReciter(
     edition: 'ar.abdurrahmaansudais',
     everyAyahFolder: 'Abdurrahmaan_As-Sudais_192kbps',
     name: 'Abdul Rahman Al-Sudais',
     shortName: 'Al-Sudais',
+    photoAsset: 'assets/reciters/54.jpg',
   ),
   ReaderAudioReciter(
     edition: 'ar.mahermuaiqly',
     everyAyahFolder: 'MaherAlMuaiqly128kbps',
     name: 'Maher Al-Muaiqly',
     shortName: 'Al-Muaiqly',
+    photoAsset: 'assets/reciters/102.jpg',
   ),
 ];
 
