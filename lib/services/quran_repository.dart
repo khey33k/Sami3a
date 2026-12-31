@@ -61,6 +61,7 @@ class QuranRepository extends ChangeNotifier {
   List<SpiritualPlaylist> _userPlaylists = [];
   List<DownloadedSurahEntry> _downloadedSurahs = [];
   KhatmaPlan _khatmaPlan = const KhatmaPlan();
+  ListeningReplayStats _replayStats = const ListeningReplayStats();
   final OfflineAudioCacheBackend _offlineAudio = OfflineAudioCacheBackend();
   final ValueNotifier<Map<String, double>> downloadProgressNotifier = ValueNotifier(const {});
 
@@ -95,6 +96,7 @@ class QuranRepository extends ChangeNotifier {
   List<SpiritualPlaylist> get userPlaylists => List.unmodifiable(_userPlaylists);
   List<DownloadedSurahEntry> get downloadedSurahs => List.unmodifiable(_downloadedSurahs);
   KhatmaPlan get khatmaPlan => _khatmaPlan;
+  ListeningReplayStats get replayStats => _replayStats;
 
   double get totalOfflineSizeMb =>
       _downloadedSurahs.fold<int>(0, (s, e) => s + e.sizeBytes) / (1024 * 1024);
@@ -210,6 +212,7 @@ class QuranRepository extends ChangeNotifier {
     final playlists = await _persistence.loadUserPlaylists();
     final downloads = await _persistence.loadDownloadedSurahs();
     final khatma = await _persistence.loadKhatmaPlan();
+    final replay = await _persistence.loadReplayStats();
 
     _lastRead = last;
     _academyStats = stats;
@@ -226,6 +229,7 @@ class QuranRepository extends ChangeNotifier {
     _userPlaylists = playlists;
     _downloadedSurahs = downloads;
     _khatmaPlan = khatma;
+    _replayStats = replay;
     _detectionMode = ai.detectionMode;
     _whisperProvider = ai.whisperProvider;
     _whisperApiKey = ai.apiKey;
@@ -781,6 +785,52 @@ class QuranRepository extends ChangeNotifier {
   Future<void> resetKhatmaPlan() async {
     _khatmaPlan = const KhatmaPlan();
     await _persistence.saveKhatmaPlan(_khatmaPlan);
+    notifyListeners();
+  }
+
+  // =========================================================================
+  // APPLE MUSIC REPLAY LISTENING TELEMETRY
+  // =========================================================================
+  Future<void> recordListeningSession({int? surahNumber, int? reciterId}) async {
+    final nextSurahs = Map<int, int>.from(_replayStats.surahPlayCounts);
+    if (surahNumber != null && surahNumber > 0) {
+      nextSurahs[surahNumber] = (nextSurahs[surahNumber] ?? 0) + 1;
+    }
+    _replayStats = ListeningReplayStats(
+      totalSeconds: _replayStats.totalSeconds,
+      totalSessions: _replayStats.totalSessions + 1,
+      surahPlayCounts: nextSurahs,
+      reciterSeconds: _replayStats.reciterSeconds,
+      dailySeconds: _replayStats.dailySeconds,
+    );
+    await _persistence.saveReplayStats(_replayStats);
+    notifyListeners();
+  }
+
+  Future<void> recordListeningSeconds(int addedSeconds, {int? reciterId}) async {
+    if (addedSeconds <= 0) return;
+    final today = _todayKey();
+    final nextRec = Map<int, int>.from(_replayStats.reciterSeconds);
+    if (reciterId != null && reciterId > 0) {
+      nextRec[reciterId] = (nextRec[reciterId] ?? 0) + addedSeconds;
+    }
+    final nextDaily = Map<String, int>.from(_replayStats.dailySeconds);
+    nextDaily[today] = (nextDaily[today] ?? 0) + addedSeconds;
+    // Keep last 90 daily buckets so storage stays tiny
+    if (nextDaily.length > 90) {
+      final sortedKeys = nextDaily.keys.toList()..sort();
+      for (final oldKey in sortedKeys.take(nextDaily.length - 90)) {
+        nextDaily.remove(oldKey);
+      }
+    }
+    _replayStats = ListeningReplayStats(
+      totalSeconds: _replayStats.totalSeconds + addedSeconds,
+      totalSessions: _replayStats.totalSessions,
+      surahPlayCounts: _replayStats.surahPlayCounts,
+      reciterSeconds: nextRec,
+      dailySeconds: nextDaily,
+    );
+    await _persistence.saveReplayStats(_replayStats);
     notifyListeners();
   }
 

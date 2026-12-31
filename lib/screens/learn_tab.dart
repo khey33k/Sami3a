@@ -6,10 +6,13 @@ import '../data/academy_data.dart';
 import '../services/quran_repository.dart';
 import '../services/tts_helper.dart';
 import '../theme/sami3a_theme.dart';
+import 'academy/blind_recite_screen.dart';
 import 'academy/coach_screen.dart';
 import 'academy/hifz_screen.dart';
 import 'academy/tajwid_and_flashcards_screens.dart';
+import 'replay_stats_screen.dart';
 
+export 'academy/blind_recite_screen.dart';
 export 'academy/coach_screen.dart';
 export 'academy/hifz_screen.dart';
 export 'academy/tajwid_and_flashcards_screens.dart';
@@ -57,6 +60,40 @@ class LearnTab extends StatelessWidget {
                               style: TextStyle(color: Sami3aColors.textMuted, fontSize: 13),
                             ),
                           ],
+                        ),
+                      ),
+                      AppleTapScale(
+                        pressedScale: 0.94,
+                        haptic: true,
+                        onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (_) => const Sami3aReplayScreen()),
+                        ),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          margin: const EdgeInsets.only(right: 8),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(20),
+                            color: Sami3aColors.shazamBlue.withValues(alpha: 0.18),
+                            border: Border.all(
+                                color: Sami3aColors.shazamBlueBright.withValues(alpha: 0.45)),
+                          ),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.auto_graph_rounded,
+                                  color: Sami3aColors.shazamCyan, size: 15),
+                              SizedBox(width: 4),
+                              Text(
+                                'Replay',
+                                style: TextStyle(
+                                  color: Sami3aColors.shazamCyan,
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                       Container(
@@ -211,6 +248,105 @@ class LearnTab extends StatelessWidget {
                         ),
                       ),
                     ],
+                  ),
+                ),
+
+                // Feature #2: Tarteel-style "Réciter sans regarder" Blind Vocal Hifz Banner
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                  child: AppleTapScale(
+                    pressedScale: 0.97,
+                    haptic: true,
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (_) => const BlindReciteScreen()),
+                    ),
+                    child: Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(22),
+                        gradient: const LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [Color(0xFF5A2EE6), Color(0xFF1E135C), Color(0xFF082D4F)],
+                        ),
+                        border: Border.all(
+                            color: Sami3aColors.shazamCyan.withValues(alpha: 0.42)),
+                        boxShadow: [
+                          BoxShadow(
+                            color: const Color(0xFF5A2EE6).withValues(alpha: 0.30),
+                            blurRadius: 18,
+                            offset: const Offset(0, 8),
+                          ),
+                        ],
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 48,
+                            height: 48,
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(15),
+                              color: Colors.white.withValues(alpha: 0.16),
+                            ),
+                            child: const Icon(
+                              Icons.visibility_off_rounded,
+                              color: Sami3aColors.shazamCyan,
+                              size: 26,
+                            ),
+                          ),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 7, vertical: 2),
+                                      decoration: BoxDecoration(
+                                        borderRadius: BorderRadius.circular(7),
+                                        color: Sami3aColors.emerald.withValues(alpha: 0.24),
+                                      ),
+                                      child: const Text(
+                                        'FAÇON TARTEEL · VOCAL',
+                                        style: TextStyle(
+                                          color: Sami3aColors.emerald,
+                                          fontSize: 9.5,
+                                          fontWeight: FontWeight.w900,
+                                          letterSpacing: 0.7,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 5),
+                                const Text(
+                                  'Réciter sans regarder',
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w900,
+                                    fontSize: 16.5,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                const Text(
+                                  'Mots masqués révélés automatiquement à votre voix + alerte hésitation',
+                                  style: TextStyle(
+                                    color: Color(0xCCFFFFFF),
+                                    fontSize: 11.5,
+                                    height: 1.25,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          const Icon(Icons.chevron_right_rounded, color: Colors.white70),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
 

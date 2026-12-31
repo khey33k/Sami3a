@@ -9,6 +9,7 @@ import '../services/quran_repository.dart';
 import '../services/tajwid_highlighter.dart';
 import '../theme/sami3a_theme.dart';
 import '../widgets/verse_share_sheet.dart';
+import 'academy/blind_recite_screen.dart';
 
 /// Upgraded Bibliothèque / Lire tab:
 /// - Persistent "Reprendre la lecture" banner
@@ -1613,6 +1614,49 @@ class _ReaderScreenState extends State<ReaderScreen> {
                       ),
                     ),
                     const Spacer(),
+                    GestureDetector(
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => BlindReciteScreen(
+                              initialSurahNumber: widget.surah.number,
+                            ),
+                          ),
+                        );
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                        margin: const EdgeInsets.only(right: 6),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(12),
+                          color: Sami3aColors.shazamBlue.withValues(alpha: 0.16),
+                          border: Border.all(
+                            color: Sami3aColors.shazamBlueBright.withValues(alpha: 0.45),
+                          ),
+                        ),
+                        child: const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.visibility_off_rounded,
+                              size: 13,
+                              color: Sami3aColors.shazamCyan,
+                            ),
+                            SizedBox(width: 4),
+                            Text(
+                              'Sans regarder',
+                              style: TextStyle(
+                                color: Sami3aColors.shazamCyan,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
                     GestureDetector(
                       onTap: () {
                         HapticFeedback.selectionClick();

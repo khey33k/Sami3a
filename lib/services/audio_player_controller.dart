@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math';
 import 'package:flutter/foundation.dart';
+import '../data/live_radios.dart';
 import '../models/quran_models.dart';
 import 'audio_backend.dart';
 import 'quran_repository.dart';
@@ -59,6 +60,9 @@ class AudioPlayerController extends ChangeNotifier {
       _isPlaying = playing;
       if (playing) {
         _lastError = null;
+        _startTelemetryTicker();
+      } else {
+        _stopTelemetryTicker();
       }
       notifyListeners();
     });
@@ -120,6 +124,10 @@ class AudioPlayerController extends ChangeNotifier {
   List<SurahInfo> _surahs = const [];
   int _currentIndex = 0;
 
+  // Feature #3: 24/7 Live Radio state + Replay Telemetry ticker
+  QuranRadioStation? _activeRadio;
+  Timer? _telemetryTimer;
+
   String _activeAudioUrl = '';
   String? _fallbackMp3QuranUrl;
   bool _triedStudioUrl = false;
@@ -158,13 +166,18 @@ class AudioPlayerController extends ChangeNotifier {
   int? _pendingSeekAyahAfterTimeline;
   bool _playingFromOfflineCache = false;
 
-  bool get hasTrack => _reciter != null && _surahs.isNotEmpty;
+  bool get hasTrack =>
+      _activeRadio != null || (_reciter != null && _surahs.isNotEmpty);
+  bool get isLiveRadio => _activeRadio != null;
+  QuranRadioStation? get activeRadio => _activeRadio;
   ReciterInfo? get reciter => _reciter;
   ReciterMoshaf? get moshaf => _moshaf ?? _reciter?.primaryMoshaf;
   List<SurahInfo> get surahs => _surahs;
   int get currentIndex => _currentIndex;
   SurahInfo? get currentSurah =>
-      hasTrack && _currentIndex < _surahs.length ? _surahs[_currentIndex] : null;
+      !isLiveRadio && _reciter != null && _surahs.isNotEmpty && _currentIndex < _surahs.length
+          ? _surahs[_currentIndex]
+          : null;
 
   bool get isPlaying => _isPlaying;
   bool get isBuffering => _isBuffering;
@@ -175,12 +188,13 @@ class AudioPlayerController extends ChangeNotifier {
   Duration get position => _position;
   String? get lastError => _lastError;
 
-  bool get hasPrevious => hasTrack && _currentIndex > 0;
-  bool get hasNext => hasTrack && _currentIndex + 1 < _surahs.length;
+  bool get hasPrevious => !isLiveRadio && hasTrack && _currentIndex > 0;
+  bool get hasNext => !isLiveRadio && hasTrack && _currentIndex + 1 < _surahs.length;
 
   int get sleepSecondsRemaining => _sleepSecondsRemaining;
   bool get stopAtEndOfSurah => _stopAtEndOfSurah;
   bool get hasSleepTimer => _sleepSecondsRemaining > 0 || _stopAtEndOfSurah;
+  bool get isFadingOut => _sleepSecondsRemaining > 0 && _sleepSecondsRemaining <= 15;
 
   int? get loopStartAyah => _loopStartAyah;
   int? get loopEndAyah => _loopEndAyah;
@@ -221,6 +235,62 @@ class AudioPlayerController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void _startTelemetryTicker() {
+    if (_telemetryTimer != null) return;
+    _telemetryTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (!_isPlaying) return;
+      final rid = _reciter?.id ?? _activeRadio?.linkedReciterId;
+      QuranRepository.instance.recordListeningSeconds(5, reciterId: rid);
+    });
+  }
+
+  void _stopTelemetryTicker() {
+    _telemetryTimer?.cancel();
+    _telemetryTimer = null;
+  }
+
+  /// Launches a 24/7 live MP3Quran radio stream with Lock Screen MediaSession support.
+  Future<void> playLiveRadio(
+    QuranRadioStation station, {
+    ReciterInfo? linkedReciter,
+  }) async {
+    _loadGeneration++;
+    _abLoopPauseTimer?.cancel();
+    _isAbLoopPausing = false;
+    _loopStartAyah = null;
+    _loopEndAyah = null;
+    _loopCompletedCount = 0;
+
+    _activeRadio = station;
+    _reciter = linkedReciter;
+    _moshaf = null;
+    _surahs = const [];
+    _verses = const [];
+    _wordCountByAyah = const {};
+    _timeline = null;
+    _position = Duration.zero;
+    positionNotifier.value = Duration.zero;
+    _duration = Duration.zero;
+    _isBuffering = true;
+    _lastError = null;
+    _playingFromOfflineCache = false;
+    notifyListeners();
+
+    unawaited(_backend.setVolume(1.0));
+    unawaited(QuranRepository.instance.recordListeningSession(
+      reciterId: linkedReciter?.id ?? station.linkedReciterId,
+    ));
+
+    unawaited(_backend.playUrl(
+      station.streamUrl,
+      title: '${station.name} · EN DIRECT',
+      artist: station.subtitle,
+      album: 'Sami3a Radio 24h/24',
+      artworkAsset: linkedReciter?.photoAsset,
+      playbackRate: 1.0,
+    ));
+  }
+
   Future<void> playQueue({
     required ReciterInfo reciter,
     ReciterMoshaf? moshaf,
@@ -234,10 +304,12 @@ class AudioPlayerController extends ChangeNotifier {
     final targetSurah = surahs[clampedIndex];
 
     final isSameTrack = !forceRestart &&
+        !isLiveRadio &&
         _reciter?.id == reciter.id &&
         _moshaf?.id == targetMoshaf.id &&
         currentSurah?.number == targetSurah.number;
 
+    _activeRadio = null;
     _reciter = reciter;
     _moshaf = targetMoshaf;
     _surahs = surahs;
@@ -378,6 +450,11 @@ class AudioPlayerController extends ChangeNotifier {
       reciter: activeReciter,
       surah: surah,
     );
+    unawaited(QuranRepository.instance.recordListeningSession(
+      surahNumber: surah.number,
+      reciterId: activeReciter.id,
+    ));
+    unawaited(_backend.setVolume(1.0));
 
     final mp3qUrl = activeMoshaf.surahAudioUrl(surah.number);
     final preferredUrl = SurahTimingService.instance.resolvePreferredAudioUrl(
@@ -628,6 +705,7 @@ class AudioPlayerController extends ChangeNotifier {
 
   Future<void> resume() async {
     if (!hasTrack) return;
+    await _backend.setVolume(1.0);
     await _backend.resume();
   }
 
@@ -669,18 +747,29 @@ class AudioPlayerController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Sleep timer with silky 15-second linear fade-out before pausing!
   void setSleepTimerMinutes(int minutes) {
     _sleepTimer?.cancel();
     _stopAtEndOfSurah = false;
     _sleepSecondsRemaining = minutes * 60;
+    unawaited(_backend.setVolume(1.0));
     if (minutes > 0) {
       _sleepTimer = Timer.periodic(const Duration(seconds: 1), (t) {
         if (_sleepSecondsRemaining <= 1) {
           t.cancel();
           _sleepSecondsRemaining = 0;
-          pause();
+          unawaited(_backend.setVolume(0.0).then((_) async {
+            await pause();
+            await _backend.setVolume(1.0);
+          }));
+          notifyListeners();
         } else {
           _sleepSecondsRemaining--;
+          // Smooth 15-second Apple-style fade-out ramp (1.0 -> 0.0)
+          if (_sleepSecondsRemaining <= 15) {
+            final vol = (_sleepSecondsRemaining / 15.0).clamp(0.05, 1.0);
+            unawaited(_backend.setVolume(vol));
+          }
           notifyListeners();
         }
       });
@@ -692,6 +781,7 @@ class AudioPlayerController extends ChangeNotifier {
     _sleepTimer?.cancel();
     _sleepSecondsRemaining = 0;
     _stopAtEndOfSurah = true;
+    unawaited(_backend.setVolume(1.0));
     notifyListeners();
   }
 
@@ -699,12 +789,14 @@ class AudioPlayerController extends ChangeNotifier {
     _sleepTimer?.cancel();
     _sleepSecondsRemaining = 0;
     _stopAtEndOfSurah = false;
+    unawaited(_backend.setVolume(1.0));
     notifyListeners();
   }
 
   Future<void> stopAndDismiss() async {
     _loadGeneration++;
     _sleepTimer?.cancel();
+    _stopTelemetryTicker();
     _abLoopPauseTimer?.cancel();
     _isAbLoopPausing = false;
     _loopStartAyah = null;
@@ -712,6 +804,8 @@ class AudioPlayerController extends ChangeNotifier {
     _loopCompletedCount = 0;
     _pendingSeekAyahAfterTimeline = null;
     _playingFromOfflineCache = false;
+    _activeRadio = null;
+    await _backend.setVolume(1.0);
     await _backend.stop();
     _reciter = null;
     _moshaf = null;

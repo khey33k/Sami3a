@@ -26,6 +26,7 @@ class PersistenceService {
   static const _kUserPlaylists = 'sami3a_user_playlists_v1';
   static const _kDownloadedSurahs = 'sami3a_offline_audio_v1';
   static const _kKhatmaPlan = 'sami3a_khatma_plan_v1';
+  static const _kReplayStats = 'sami3a_replay_stats_v1';
   static const _kDetectionMode = 'sami3a_detection_mode';
   static const _kWhisperProvider = 'sami3a_whisper_provider';
   static const _kWhisperApiKey = 'sami3a_whisper_api_key';
@@ -194,6 +195,22 @@ class PersistenceService {
       return KhatmaPlan.fromJson(json.decode(raw) as Map<String, dynamic>);
     } catch (_) {
       return const KhatmaPlan();
+    }
+  }
+
+  Future<void> saveReplayStats(ListeningReplayStats stats) async {
+    final p = await _ensurePrefs();
+    await p?.setString(_kReplayStats, json.encode(stats.toJson()));
+  }
+
+  Future<ListeningReplayStats> loadReplayStats() async {
+    final p = await _ensurePrefs();
+    final raw = p?.getString(_kReplayStats);
+    if (raw == null || raw.isEmpty) return const ListeningReplayStats();
+    try {
+      return ListeningReplayStats.fromJson(json.decode(raw) as Map<String, dynamic>);
+    } catch (_) {
+      return const ListeningReplayStats();
     }
   }
 

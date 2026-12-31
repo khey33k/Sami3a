@@ -183,6 +183,11 @@ class _WebBackgroundAudioBackend implements Sami3aAudioBackend {
   }
 
   @override
+  Future<void> setVolume(double volume) async {
+    _audio.volume = volume.clamp(0.0, 1.0);
+  }
+
+  @override
   Future<void> stop() async {
     _audio.pause();
     _audio.removeAttribute('src');

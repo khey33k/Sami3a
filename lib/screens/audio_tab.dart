@@ -1,6 +1,7 @@
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../data/live_radios.dart';
 import '../data/spiritual_playlists.dart';
 import '../models/quran_models.dart';
 import '../services/audio_player_controller.dart';
@@ -10,6 +11,8 @@ import '../theme/sami3a_theme.dart';
 import '../widgets/mini_player_bar.dart';
 import '../widgets/reciter_avatar.dart';
 import '../widgets/verse_share_sheet.dart';
+import 'driving_mode_screen.dart';
+import 'replay_stats_screen.dart';
 
 /// Rich curated Apple-Music-style ambient palettes mapped deterministically per Surah / Reciter.
 List<Color> surahPalette(int seed) {
@@ -555,6 +558,37 @@ class _AudioTabState extends State<AudioTab> {
                         ),
                       ),
                       IconButton(
+                        visualDensity: VisualDensity.compact,
+                        tooltip: 'Sami3a Replay · Statistiques',
+                        onPressed: () {
+                          HapticFeedback.selectionClick();
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(builder: (_) => const Sami3aReplayScreen()),
+                          );
+                        },
+                        icon: const Icon(
+                          Icons.auto_graph_rounded,
+                          color: Sami3aColors.goldSoft,
+                        ),
+                      ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        tooltip: 'Mode Voiture (Conduite)',
+                        onPressed: () {
+                          HapticFeedback.selectionClick();
+                          Navigator.push(
+                            context,
+                            AppleSheetRoute(builder: (_) => const DrivingModeScreen()),
+                          );
+                        },
+                        icon: const Icon(
+                          Icons.directions_car_rounded,
+                          color: Sami3aColors.shazamCyan,
+                        ),
+                      ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
                         tooltip: 'Téléchargements hors-ligne',
                         onPressed: () => _openOfflineDownloadsSheet(all),
                         icon: Badge(
@@ -568,9 +602,10 @@ class _AudioTabState extends State<AudioTab> {
                         ),
                       ),
                       IconButton(
+                        visualDensity: VisualDensity.compact,
                         tooltip: 'Actualiser MP3Quran',
                         onPressed: _refreshCatalog,
-                        icon: const Icon(Icons.sync_rounded, color: Sami3aColors.shazamCyan),
+                        icon: const Icon(Icons.sync_rounded, color: Colors.white70),
                       ),
                     ],
                   ),
@@ -775,6 +810,7 @@ class _AudioTabState extends State<AudioTab> {
                                   return Column(
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
+                                      _buildLiveRadiosCarousel(all),
                                       _buildPlaylistsCarousel(all),
                                       _buildAppleMusicFeaturedCarousel(featured),
                                     ],
@@ -791,6 +827,387 @@ class _AudioTabState extends State<AudioTab> {
           },
         ),
       ),
+    );
+  }
+
+  /// Feature #3: Apple Music Radio-style 24/7 Live Quran Radios Strip + 178-Station Browser.
+  void _openAllRadiosSheet(List<ReciterInfo> allReciters) {
+    final recById = {for (final r in allReciters) r.id: r};
+    final future = LiveRadioService.fetchAllRadios();
+    String search = '';
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Sami3aColors.bgNavy,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.75,
+          maxChildSize: 0.92,
+          builder: (_, scrollCtrl) => Column(
+            children: [
+              const SizedBox(height: 12),
+              Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: Colors.white24,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(7),
+                            color: Sami3aColors.coral,
+                          ),
+                          child: const Text(
+                            'EN DIRECT',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w900,
+                              letterSpacing: 0.7,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        const Expanded(
+                          child: Text(
+                            'Radios Coran · 24h/24',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 18,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    const Text(
+                      'Flux continus officiels MP3Quran · Compatible minuterie fondu doux 15s',
+                      style: TextStyle(color: Sami3aColors.textMuted, fontSize: 12),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      onChanged: (v) => setModalState(() => search = v.trim().toLowerCase()),
+                      style: const TextStyle(color: Colors.white),
+                      decoration: InputDecoration(
+                        hintText: 'Rechercher une radio (ex: Mishary, Baqarah, Rouqiya…)',
+                        hintStyle: const TextStyle(color: Sami3aColors.textMuted, fontSize: 13),
+                        prefixIcon: const Icon(Icons.search_rounded, color: Sami3aColors.coral),
+                        filled: true,
+                        fillColor: Colors.white.withValues(alpha: 0.08),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          borderSide: BorderSide.none,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: FutureBuilder<List<QuranRadioStation>>(
+                  future: future,
+                  builder: (_, snap) {
+                    if (snap.connectionState == ConnectionState.waiting) {
+                      return const Center(
+                        child: CircularProgressIndicator(color: Sami3aColors.coral),
+                      );
+                    }
+                    final stations = (snap.data ?? kFeaturedLiveRadios).where((st) {
+                      if (search.isEmpty) return true;
+                      return _foldLatin(st.name).contains(_foldLatin(search)) ||
+                          _foldLatin(st.subtitle).contains(_foldLatin(search)) ||
+                          st.arabicTitle.contains(search);
+                    }).toList();
+
+                    return ListView.builder(
+                      controller: scrollCtrl,
+                      cacheExtent: 500,
+                      itemCount: stations.length,
+                      itemBuilder: (_, i) {
+                        final st = stations[i];
+                        final ctrl = AudioPlayerController.instance;
+                        final active = ctrl.isLiveRadio && ctrl.activeRadio?.id == st.id;
+                        final linked =
+                            st.linkedReciterId != null ? recById[st.linkedReciterId] : null;
+                        return ListTile(
+                          leading: linked != null
+                              ? ReciterAvatar(
+                                  reciter: linked,
+                                  size: 44,
+                                  borderRadius: BorderRadius.circular(12),
+                                  highlighted: active,
+                                )
+                              : Container(
+                                  width: 44,
+                                  height: 44,
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(12),
+                                    gradient: LinearGradient(colors: st.gradient),
+                                  ),
+                                  child: Icon(st.icon, color: Colors.white, size: 22),
+                                ),
+                          title: Text(
+                            st.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: active ? Sami3aColors.coral : Colors.white,
+                              fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                              fontSize: 14,
+                            ),
+                          ),
+                          subtitle: Text(
+                            st.subtitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(color: Colors.white54, fontSize: 12),
+                          ),
+                          trailing: active
+                              ? const Icon(Icons.graphic_eq_rounded, color: Sami3aColors.coral)
+                              : const Icon(Icons.play_circle_outline_rounded,
+                                  color: Colors.white54),
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            ctrl.playLiveRadio(st, linkedReciter: linked);
+                            Navigator.pop(ctx);
+                          },
+                        );
+                      },
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLiveRadiosCarousel(List<ReciterInfo> all) {
+    final byId = {for (final r in all) r.id: r};
+
+    return ListenableBuilder(
+      listenable: AudioPlayerController.instance,
+      builder: (_, _) {
+        final ctrl = AudioPlayerController.instance;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 6, 16, 10),
+              child: Row(
+                children: [
+                  Container(
+                    width: 8,
+                    height: 8,
+                    decoration: const BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: Sami3aColors.coral,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  const Text(
+                    'Radios en direct · 24h/24',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 19,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.3,
+                    ),
+                  ),
+                  const Spacer(),
+                  GestureDetector(
+                    onTap: () => _openAllRadiosSheet(all),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(14),
+                        color: Sami3aColors.coral.withValues(alpha: 0.18),
+                        border: Border.all(
+                          color: Sami3aColors.coral.withValues(alpha: 0.48),
+                        ),
+                      ),
+                      child: const Text(
+                        'Toutes (178)',
+                        style: TextStyle(
+                          color: Sami3aColors.coral,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            SizedBox(
+              height: 112,
+              child: ListView.builder(
+                scrollDirection: Axis.horizontal,
+                cacheExtent: 450,
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                itemCount: kFeaturedLiveRadios.length,
+                itemBuilder: (_, i) {
+                  final radio = kFeaturedLiveRadios[i];
+                  final linked =
+                      radio.linkedReciterId != null ? byId[radio.linkedReciterId] : null;
+                  final isCurrent = ctrl.isLiveRadio && ctrl.activeRadio?.id == radio.id;
+                  return AppleTapScale(
+                    pressedScale: 0.96,
+                    haptic: true,
+                    onTap: () {
+                      if (isCurrent) {
+                        ctrl.togglePlayPause();
+                      } else {
+                        ctrl.playLiveRadio(radio, linkedReciter: linked);
+                      }
+                    },
+                    child: Container(
+                      width: 204,
+                      margin: const EdgeInsets.symmetric(horizontal: 6),
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(20),
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: radio.gradient,
+                        ),
+                        border: Border.all(
+                          color: isCurrent
+                              ? Colors.white
+                              : Colors.white.withValues(alpha: 0.22),
+                          width: isCurrent ? 2.0 : 1.0,
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: radio.gradient.first.withValues(alpha: 0.3),
+                            blurRadius: 14,
+                            offset: const Offset(0, 6),
+                          ),
+                        ],
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Row(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 6, vertical: 2.5),
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(7),
+                                  color: isCurrent
+                                      ? Colors.white
+                                      : Colors.black.withValues(alpha: 0.35),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Container(
+                                      width: 5.5,
+                                      height: 5.5,
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        color: isCurrent
+                                            ? Sami3aColors.coral
+                                            : Sami3aColors.emerald,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      isCurrent && ctrl.isPlaying ? 'EN COURS' : 'LIVE',
+                                      style: TextStyle(
+                                        color: isCurrent ? Colors.black : Colors.white,
+                                        fontSize: 9,
+                                        fontWeight: FontWeight.w900,
+                                        letterSpacing: 0.6,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  radio.arabicTitle,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  textDirection: TextDirection.rtl,
+                                  style: const TextStyle(
+                                    fontFamily: Sami3aTypography.arabicUiFontFamily,
+                                    color: Sami3aColors.goldSoft,
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                              if (linked != null)
+                                ReciterAvatar(
+                                  reciter: linked,
+                                  size: 28,
+                                  circular: true,
+                                  borderWidth: 1.2,
+                                )
+                              else
+                                Icon(radio.icon, color: Colors.white70, size: 20),
+                            ],
+                          ),
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                radio.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 13.5,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                radio.subtitle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: Colors.white.withValues(alpha: 0.78),
+                                  fontSize: 11,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+            const SizedBox(height: 6),
+          ],
+        );
+      },
     );
   }
 
@@ -2333,11 +2750,20 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
                   'Minuterie de sommeil',
                   style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w800),
                 ),
+                const SizedBox(height: 4),
+                const Text(
+                  'Fondu audio doux progressif sur les 15 dernières secondes avant l\'arrêt.',
+                  style: TextStyle(color: Sami3aColors.textMuted, fontSize: 12),
+                ),
                 const SizedBox(height: 12),
-                for (final mins in const [15, 30, 45, 60])
+                for (final mins in const [5, 15, 30, 45, 60])
                   ListTile(
                     leading: const Icon(Icons.bedtime_rounded, color: Sami3aColors.shazamCyan),
                     title: Text('$mins minutes', style: const TextStyle(color: Colors.white)),
+                    trailing: const Text(
+                      'Fondu 15s',
+                      style: TextStyle(color: Colors.white38, fontSize: 11),
+                    ),
                     onTap: () {
                       _ctrl.setSleepTimerMinutes(mins);
                       Navigator.pop(ctx);
@@ -2647,7 +3073,9 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
                                           Text(
                                             _ctrl.stopAtEndOfSurah
                                                 ? 'Arrêt fin de sourate'
-                                                : 'Sommeil : ${_fmt(Duration(seconds: _ctrl.sleepSecondsRemaining))}',
+                                                : _ctrl.isFadingOut
+                                                    ? 'Fondu doux : ${_ctrl.sleepSecondsRemaining}s'
+                                                    : 'Sommeil : ${_fmt(Duration(seconds: _ctrl.sleepSecondsRemaining))}',
                                             style: const TextStyle(
                                               color: Sami3aColors.gold,
                                               fontSize: 11,
@@ -2694,6 +3122,22 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
                                       () => _showFrenchUnderLyrics = !_showFrenchUnderLyrics),
                                 ),
                               ],
+                              IconButton(
+                                visualDensity: VisualDensity.compact,
+                                tooltip: 'Mode Voiture (Conduite)',
+                                icon: const Icon(
+                                  Icons.directions_car_rounded,
+                                  size: 20,
+                                  color: Colors.white70,
+                                ),
+                                onPressed: () {
+                                  HapticFeedback.selectionClick();
+                                  Navigator.push(
+                                    context,
+                                    AppleSheetRoute(builder: (_) => const DrivingModeScreen()),
+                                  );
+                                },
+                              ),
                               IconButton(
                                 visualDensity: VisualDensity.compact,
                                 tooltip: 'Minuterie de sommeil',

@@ -75,6 +75,9 @@ class _MobileAudioBackend implements Sami3aAudioBackend {
   Future<void> setPlaybackRate(double rate) => _player.setPlaybackRate(rate);
 
   @override
+  Future<void> setVolume(double volume) => _player.setVolume(volume.clamp(0.0, 1.0));
+
+  @override
   Future<void> stop() => _player.stop();
 
   @override

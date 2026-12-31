@@ -31,6 +31,7 @@ abstract class Sami3aAudioBackend {
   Future<void> resume();
   Future<void> seek(Duration position);
   Future<void> setPlaybackRate(double rate);
+  Future<void> setVolume(double volume);
   Future<void> stop();
 
   void setMediaSessionCallbacks({

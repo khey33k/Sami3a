@@ -2,6 +2,7 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../screens/audio_tab.dart';
+import '../screens/driving_mode_screen.dart';
 import '../services/audio_player_controller.dart';
 import '../theme/sami3a_theme.dart';
 import 'reciter_avatar.dart';
@@ -59,6 +60,58 @@ class _MiniPlayerBarState extends State<MiniPlayerBar>
     return d.inHours > 0 ? '${d.inHours}:$mins:$secs' : '$mins:$secs';
   }
 
+  void _openRadioSleepTimerSheet() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Sami3aColors.bgNavy,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'Minuterie de sommeil · Radio 24h/24',
+                style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 4),
+              const Text(
+                'Fondu progressif sur les 15 dernières secondes pour un endormissement paisible.',
+                style: TextStyle(color: Sami3aColors.textMuted, fontSize: 12),
+              ),
+              const SizedBox(height: 12),
+              for (final mins in const [15, 30, 45, 60])
+                ListTile(
+                  leading: const Icon(Icons.bedtime_rounded, color: Sami3aColors.shazamCyan),
+                  title: Text('$mins minutes', style: const TextStyle(color: Colors.white)),
+                  trailing: const Text('Fondu 15s',
+                      style: TextStyle(color: Colors.white38, fontSize: 11)),
+                  onTap: () {
+                    _ctrl.setSleepTimerMinutes(mins);
+                    Navigator.pop(ctx);
+                  },
+                ),
+              if (_ctrl.hasSleepTimer)
+                ListTile(
+                  leading: const Icon(Icons.close_rounded, color: Sami3aColors.coral),
+                  title: const Text('Désactiver la minuterie',
+                      style: TextStyle(color: Sami3aColors.coral)),
+                  onTap: () {
+                    _ctrl.cancelSleepTimer();
+                    Navigator.pop(ctx);
+                  },
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   void _openFullPlayer({bool openLyrics = false}) {
     final reciter = _ctrl.reciter;
     if (!_ctrl.hasTrack || reciter == null) return;
@@ -82,9 +135,191 @@ class _MiniPlayerBarState extends State<MiniPlayerBar>
     return ListenableBuilder(
       listenable: _ctrl,
       builder: (context, _) {
+        if (!_ctrl.hasTrack) {
+          return const SizedBox.shrink();
+        }
+
+        // Special Apple Music Live Radio Mini-Player bar!
+        if (_ctrl.isLiveRadio) {
+          final radio = _ctrl.activeRadio!;
+          final linkedRec = _ctrl.reciter;
+          return RepaintBoundary(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(22),
+                child: BackdropFilter(
+                  filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+                  child: Container(
+                    padding: const EdgeInsets.fromLTRB(10, 9, 6, 9),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(22),
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [
+                          Color.lerp(const Color(0xFF142548), radio.gradient.first, 0.28)!
+                              .withValues(alpha: 0.94),
+                          const Color(0xFF0A1429).withValues(alpha: 0.96),
+                        ],
+                      ),
+                      border: Border.all(color: Sami3aColors.coral.withValues(alpha: 0.45)),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.42),
+                          blurRadius: 22,
+                          offset: const Offset(0, 8),
+                        ),
+                      ],
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () {
+                              HapticFeedback.selectionClick();
+                              Navigator.push(
+                                context,
+                                AppleSheetRoute(builder: (_) => const DrivingModeScreen()),
+                              );
+                            },
+                            child: Row(
+                              children: [
+                                SizedBox(
+                                  width: 44,
+                                  height: 44,
+                                  child: linkedRec != null
+                                      ? ReciterAvatar(
+                                          reciter: linkedRec,
+                                          size: 44,
+                                          borderRadius: BorderRadius.circular(12),
+                                        )
+                                      : Container(
+                                          decoration: BoxDecoration(
+                                            borderRadius: BorderRadius.circular(12),
+                                            gradient: LinearGradient(colors: radio.gradient),
+                                          ),
+                                          child: Icon(radio.icon, color: Colors.white, size: 22),
+                                        ),
+                                ),
+                                const SizedBox(width: 11),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Row(
+                                        children: [
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(
+                                                horizontal: 6, vertical: 2),
+                                            decoration: BoxDecoration(
+                                              borderRadius: BorderRadius.circular(6),
+                                              color: Sami3aColors.coral,
+                                            ),
+                                            child: const Text(
+                                              'EN DIRECT',
+                                              style: TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 9,
+                                                fontWeight: FontWeight.w900,
+                                                letterSpacing: 0.6,
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 6),
+                                          Expanded(
+                                            child: Text(
+                                              radio.name,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                color: Colors.white,
+                                                fontWeight: FontWeight.w800,
+                                                fontSize: 13.5,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        _ctrl.isFadingOut
+                                            ? 'Fondu doux (${_ctrl.sleepSecondsRemaining}s)…'
+                                            : _ctrl.hasSleepTimer
+                                                ? 'Sommeil · ${_fmt(Duration(seconds: _ctrl.sleepSecondsRemaining))}'
+                                                : '${radio.subtitle} · 24h/24',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: _ctrl.hasSleepTimer
+                                              ? Sami3aColors.goldSoft
+                                              : Colors.white60,
+                                          fontSize: 11.5,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          tooltip: 'Minuterie de sommeil (Fondu 15s)',
+                          onPressed: _openRadioSleepTimerSheet,
+                          icon: Icon(
+                            Icons.bedtime_rounded,
+                            color: _ctrl.hasSleepTimer ? Sami3aColors.gold : Colors.white54,
+                            size: 20,
+                          ),
+                        ),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () {
+                            HapticFeedback.selectionClick();
+                            _ctrl.togglePlayPause();
+                          },
+                          icon: _ctrl.isBuffering
+                              ? const SizedBox(
+                                  width: 20,
+                                  height: 20,
+                                  child: CircularProgressIndicator(
+                                    color: Colors.white,
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : Icon(
+                                  _ctrl.isPlaying
+                                      ? Icons.pause_rounded
+                                      : Icons.play_arrow_rounded,
+                                  color: Colors.white,
+                                  size: 30,
+                                ),
+                        ),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () {
+                            HapticFeedback.lightImpact();
+                            _ctrl.stopAndDismiss();
+                          },
+                          icon: const Icon(Icons.close_rounded,
+                              color: Colors.white38, size: 19),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        }
+
         final surah = _ctrl.currentSurah;
         final reciter = _ctrl.reciter;
-        if (!_ctrl.hasTrack || surah == null || reciter == null) {
+        if (surah == null || reciter == null) {
           return const SizedBox.shrink();
         }
 

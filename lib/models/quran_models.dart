@@ -567,6 +567,74 @@ class KhatmaPlan {
       );
 }
 
+/// Persistent Apple-Music-Replay-style listening & spiritual activity telemetry.
+class ListeningReplayStats {
+  final int totalSeconds;
+  final int totalSessions;
+  final Map<int, int> surahPlayCounts; // surahNumber -> sessions
+  final Map<int, int> reciterSeconds; // reciterId -> listened seconds
+  final Map<String, int> dailySeconds; // YYYY-MM-DD -> listened seconds
+
+  const ListeningReplayStats({
+    this.totalSeconds = 0,
+    this.totalSessions = 0,
+    this.surahPlayCounts = const {},
+    this.reciterSeconds = const {},
+    this.dailySeconds = const {},
+  });
+
+  int get totalMinutes => (totalSeconds / 60).round();
+
+  int get activeDaysLast30 {
+    final now = DateTime.now();
+    int count = 0;
+    for (int d = 0; d < 30; d++) {
+      final dt = now.subtract(Duration(days: d));
+      final key =
+          '${dt.year}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}';
+      if ((dailySeconds[key] ?? 0) >= 5) count++;
+    }
+    return count;
+  }
+
+  Map<String, dynamic> toJson() => {
+        'sec': totalSeconds,
+        'ses': totalSessions,
+        'sc': surahPlayCounts.map((k, v) => MapEntry('$k', v)),
+        'rs': reciterSeconds.map((k, v) => MapEntry('$k', v)),
+        'ds': dailySeconds,
+      };
+
+  factory ListeningReplayStats.fromJson(Map<String, dynamic> j) {
+    Map<int, int> parseIntMap(dynamic raw) {
+      if (raw is! Map) return const {};
+      final out = <int, int>{};
+      raw.forEach((k, v) {
+        final ik = int.tryParse('$k');
+        if (ik != null && v is num) out[ik] = v.toInt();
+      });
+      return out;
+    }
+
+    Map<String, int> parseStrMap(dynamic raw) {
+      if (raw is! Map) return const {};
+      final out = <String, int>{};
+      raw.forEach((k, v) {
+        if (v is num) out['$k'] = v.toInt();
+      });
+      return out;
+    }
+
+    return ListeningReplayStats(
+      totalSeconds: (j['sec'] as num?)?.toInt() ?? 0,
+      totalSessions: (j['ses'] as num?)?.toInt() ?? 0,
+      surahPlayCounts: parseIntMap(j['sc']),
+      reciterSeconds: parseIntMap(j['rs']),
+      dailySeconds: parseStrMap(j['ds']),
+    );
+  }
+}
+
 class AcademyStats {
   final int totalAnswered;
   final int totalCorrect;
