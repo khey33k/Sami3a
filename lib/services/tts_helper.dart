@@ -1,11 +1,11 @@
 import 'package:audioplayers/audioplayers.dart';
-import 'package:flutter/foundation.dart';
+import 'tts_helper_stub.dart'
+    if (dart.library.js_interop) 'tts_helper_web.dart' as impl;
 
-/// Plays Arabic text-to-speech on both Mobile (direct URL) and Web (proxy `_redirects`).
-Future<void> playTextToSpeech(String text, AudioPlayer player) async {
-  final encodedText = Uri.encodeComponent(text);
-  final url = kIsWeb
-      ? '/tts/$encodedText'
-      : 'https://translate.google.com/translate_tts?ie=UTF-8&tl=ar&client=tw-ob&q=$encodedText';
-  await player.play(UrlSource(url));
+/// Speaks Arabic text:
+/// - On Web (including GitHub Pages & iOS Safari): uses native Web Speech API (`speechSynthesis`, ar-SA)
+///   with zero CORS or proxy dependency.
+/// - On Mobile/Desktop: uses Google TTS stream via AudioPlayer.
+Future<void> playTextToSpeech(String text, AudioPlayer player) {
+  return impl.playTextToSpeech(text, player);
 }

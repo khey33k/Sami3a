@@ -102,8 +102,12 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
     await AudioPlayerController.instance.pause();
       return;
     }
-    final url =
-        'https://cdn.islamic.network/quran/audio/128/$_reciterEdition/${target.globalNumber}.mp3';
+    final url = QuranAudioUrl.ayahUrl(
+      surahNumber: target.surahNumber,
+      ayahNumber: target.numberInSurah,
+      edition: _reciterEdition,
+    );
+    AudioPlayerController.instance.pause();
     try {
       await _audioPlayer.play(UrlSource(url));
     } catch (_) {

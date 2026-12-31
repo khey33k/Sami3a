@@ -1,5 +1,6 @@
 import 'dart:ui';
 import 'package:audioplayers/audioplayers.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'screens/audio_tab.dart';
@@ -12,10 +13,12 @@ import 'widgets/mini_player_bar.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  // Force audio playback on iPhone even when silent switch is active
-  await AudioPlayer.global.setAudioContext(
-    AudioContextConfig(respectSilence: false).build(),
-  );
+  // Force audio playback on iPhone even when silent switch is active (mobile only)
+  if (!kIsWeb) {
+    await AudioPlayer.global.setAudioContext(
+      AudioContextConfig(respectSilence: false).build(),
+    );
+  }
 
   SystemChrome.setSystemUIOverlayStyle(
     const SystemUiOverlayStyle(

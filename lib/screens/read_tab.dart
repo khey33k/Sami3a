@@ -3,6 +3,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../models/quran_models.dart';
+import '../services/audio_player_controller.dart';
 import '../services/quran_repository.dart';
 import '../theme/sami3a_theme.dart';
 
@@ -631,18 +632,18 @@ class _ReaderScreenState extends State<ReaderScreen> {
   Future<void> _playVerseAtIndex(int index) async {
     if (index < 0 || index >= _loadedVerses.length) return;
     final v = _loadedVerses[index];
-    final globalNum = int.tryParse(v['globalNumber'] ?? '') ?? 0;
     final ayahNum = int.tryParse(v['numberInSurah'] ?? '') ?? (index + 1);
-    if (globalNum <= 0) return;
 
     setState(() {
       _playingVerseIndex = index;
       _isAudioPlaying = true;
     });
+    AudioPlayerController.instance.pause();
     _repo.updateLastRead(widget.surah, ayahNum);
 
     try {
-      await _ayahPlayer.play(UrlSource(_activeReciter.ayahAudioUrl(globalNum)));
+      final url = _activeReciter.ayahAudioUrl(widget.surah.number, ayahNum);
+      await _ayahPlayer.play(UrlSource(url));
     } catch (_) {
       if (mounted) {
         setState(() {
@@ -1064,24 +1065,29 @@ class _ReaderScreenState extends State<ReaderScreen> {
     return Scaffold(
       backgroundColor: bgColor,
       appBar: AppBar(
+        toolbarHeight: 66,
         backgroundColor: bgColor,
         iconTheme: IconThemeData(color: primaryText),
         title: Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
             Text(
               widget.surah.englishName,
               style: TextStyle(
-                fontSize: 16.5,
+                fontSize: 16,
                 fontWeight: FontWeight.w800,
                 color: primaryText,
+                height: 1.15,
               ),
             ),
+            const SizedBox(height: 4),
             Text(
               widget.surah.nameArabic,
-              style: Sami3aTypography.quran(
+              style: TextStyle(
+                fontFamily: Sami3aTypography.arabicUiFontFamily,
                 color: accentColor,
                 fontSize: 15,
-                height: 1.2,
+                height: 1.25,
               ),
             ),
           ],

@@ -72,9 +72,11 @@ class AyahEntry {
     this.transliteration,
   });
 
-  /// High-quality verse-by-verse audio URL (Mishary Alafasy 128kbps).
-  String get audioUrl =>
-      'https://cdn.islamic.network/quran/audio/128/ar.alafasy/$globalNumber.mp3';
+  /// High-quality CORS-enabled verse-by-verse audio URL (EveryAyah CDN — works on iOS Safari, Web & Mobile).
+  String get audioUrl => QuranAudioUrl.ayahUrl(
+        surahNumber: surahNumber,
+        ayahNumber: numberInSurah,
+      );
 
   SurahInfo toSurahInfo() => SurahInfo(
         number: surahNumber,
@@ -344,47 +346,73 @@ enum ReaderThemeMode {
 
 class ReaderAudioReciter {
   final String edition;
+  final String everyAyahFolder;
   final String name;
   final String shortName;
 
   const ReaderAudioReciter({
     required this.edition,
+    required this.everyAyahFolder,
     required this.name,
     required this.shortName,
   });
 
-  String ayahAudioUrl(int globalAyahNumber) =>
-      'https://cdn.islamic.network/quran/audio/128/$edition/$globalAyahNumber.mp3';
+  String ayahAudioUrl(int surahNumber, int ayahNumber) {
+    final s = surahNumber.toString().padLeft(3, '0');
+    final a = ayahNumber.toString().padLeft(3, '0');
+    return 'https://everyayah.com/data/$everyAyahFolder/$s$a.mp3';
+  }
+}
+
+/// CORS-safe verse-by-verse audio URL resolver backed by EveryAyah CDN.
+class QuranAudioUrl {
+  static String ayahUrl({
+    required int surahNumber,
+    required int ayahNumber,
+    String edition = 'ar.alafasy',
+  }) {
+    final reciter = kReaderAudioReciters.firstWhere(
+      (r) => r.edition == edition,
+      orElse: () => kReaderAudioReciters.first,
+    );
+    return reciter.ayahAudioUrl(surahNumber, ayahNumber);
+  }
 }
 
 const List<ReaderAudioReciter> kReaderAudioReciters = [
   ReaderAudioReciter(
     edition: 'ar.alafasy',
+    everyAyahFolder: 'Alafasy_128kbps',
     name: 'Mishary Rashid Alafasy',
     shortName: 'Alafasy',
   ),
   ReaderAudioReciter(
     edition: 'ar.husary',
+    everyAyahFolder: 'Husary_128kbps',
     name: 'Mahmoud Khalil Al-Husary',
     shortName: 'Al-Husary',
   ),
   ReaderAudioReciter(
     edition: 'ar.minshawi',
+    everyAyahFolder: 'Minshawy_Murattal_128kbps',
     name: 'Mohamed Siddiq Al-Minshawi',
     shortName: 'Al-Minshawi',
   ),
   ReaderAudioReciter(
     edition: 'ar.abdulbasitmurattal',
+    everyAyahFolder: 'Abdul_Basit_Murattal_192kbps',
     name: 'Abdul Basit (Murattal)',
     shortName: 'Abdul Basit',
   ),
   ReaderAudioReciter(
     edition: 'ar.abdurrahmaansudais',
+    everyAyahFolder: 'Abdurrahmaan_As-Sudais_192kbps',
     name: 'Abdul Rahman Al-Sudais',
     shortName: 'Al-Sudais',
   ),
   ReaderAudioReciter(
     edition: 'ar.mahermuaiqly',
+    everyAyahFolder: 'MaherAlMuaiqly128kbps',
     name: 'Maher Al-Muaiqly',
     shortName: 'Al-Muaiqly',
   ),

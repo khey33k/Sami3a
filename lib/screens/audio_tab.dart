@@ -695,21 +695,26 @@ class _AudioSurahListState extends State<AudioSurahList> {
       backgroundColor: Sami3aColors.bgDeep,
       bottomNavigationBar: const SafeArea(top: false, child: MiniPlayerBar()),
       appBar: AppBar(
+        toolbarHeight: 66,
         title: Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
             Text(
               widget.reciter.name,
-              style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800),
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, height: 1.15),
             ),
-            if (widget.reciter.nameArabic.isNotEmpty)
+            if (widget.reciter.nameArabic.isNotEmpty) ...[
+              const SizedBox(height: 4),
               Text(
                 widget.reciter.nameArabic,
-                style: Sami3aTypography.quran(
-                  fontSize: 14,
+                style: const TextStyle(
+                  fontFamily: Sami3aTypography.arabicUiFontFamily,
+                  fontSize: 14.5,
                   color: Sami3aColors.goldSoft,
-                  height: 1.2,
+                  height: 1.25,
                 ),
               ),
+            ],
           ],
         ),
         actions: [

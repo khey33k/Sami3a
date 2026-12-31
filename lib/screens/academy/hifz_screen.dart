@@ -129,8 +129,12 @@ class _HifzStudioScreenState extends State<HifzStudioScreen> {
     final ayah = _currentAyah;
     if (ayah == null || !_isPlayingLoop) return;
     setState(() => _currentRepeat++);
-    final url =
-        'https://cdn.islamic.network/quran/audio/128/$_reciterEdition/${ayah.globalNumber}.mp3';
+    final url = QuranAudioUrl.ayahUrl(
+      surahNumber: ayah.surahNumber,
+      ayahNumber: ayah.numberInSurah,
+      edition: _reciterEdition,
+    );
+    AudioPlayerController.instance.pause();
     try {
       await _audioPlayer.play(UrlSource(url));
     } catch (_) {
