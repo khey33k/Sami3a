@@ -1,32 +1,72 @@
 import 'dart:async';
-import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
 import '../models/quran_models.dart';
+import 'audio_backend.dart';
 import 'quran_repository.dart';
+import 'surah_timing_service.dart';
 
-/// Global persistent audio playback controller powering both the FullPlayerScreen
-/// and the persistent floating MiniPlayerBar across all 4 app tabs.
+/// Pre-split verse payload used by the Apple Music Synced Lyrics view and Mini-Player Live Verse Ribbon.
+class SyncedVerseData {
+  final int ayahNumber;
+  final int globalNumber;
+  final String textArabic;
+  final List<String> words;
+  final String french;
+
+  const SyncedVerseData({
+    required this.ayahNumber,
+    required this.globalNumber,
+    required this.textArabic,
+    required this.words,
+    required this.french,
+  });
+}
+
+/// Global persistent audio playback controller powering:
+/// - Background-safe HTMLAudioElement + Lock Screen MediaSession (never stops when leaving Safari!)
+/// - 3-tier millisecond word-by-word & verse-by-verse recitation synchronization
+/// - Apple Music Full-Screen Player + Floating Mini-Player + Live Current Verse Ribbon
 class AudioPlayerController extends ChangeNotifier {
   AudioPlayerController._() {
-    _player.onDurationChanged.listen((d) {
+    _backend.setMediaSessionCallbacks(
+      onPlay: resume,
+      onPause: pause,
+      onNext: next,
+      onPrevious: previous,
+      onSeekTo: seek,
+    );
+
+    _backend.onDurationChanged.listen((d) {
       _duration = d;
+      _maybeBuildFallbackTimeline();
+      _updateLiveWordTracking();
       notifyListeners();
     });
-    _player.onPositionChanged.listen((p) {
+
+    _backend.onPositionChanged.listen((p) {
       _position = p;
+      _updateLiveWordTracking();
       notifyListeners();
     });
-    _player.onPlayerStateChanged.listen((s) {
-      _isPlaying = s == PlayerState.playing;
-      if (s == PlayerState.playing ||
-          s == PlayerState.paused ||
-          s == PlayerState.completed ||
-          s == PlayerState.stopped) {
-        _isBuffering = false;
-      }
+
+    _backend.onPlayingChanged.listen((playing) {
+      _isPlaying = playing;
       notifyListeners();
     });
-    _player.onPlayerComplete.listen((_) {
+
+    _backend.onBufferingChanged.listen((buf) {
+      _isBuffering = buf;
+      notifyListeners();
+    });
+
+    _backend.onError.listen((err) {
+      _lastError = err;
+      _isBuffering = false;
+      _isPlaying = false;
+      notifyListeners();
+    });
+
+    _backend.onComplete.listen((_) {
       if (_stopAtEndOfSurah) {
         _stopAtEndOfSurah = false;
         _isPlaying = false;
@@ -46,7 +86,8 @@ class AudioPlayerController extends ChangeNotifier {
 
   static final AudioPlayerController instance = AudioPlayerController._();
 
-  final AudioPlayer _player = AudioPlayer();
+  final Sami3aAudioBackend _backend = Sami3aAudioBackend();
+  int _loadGeneration = 0;
 
   ReciterInfo? _reciter;
   ReciterMoshaf? _moshaf;
@@ -60,6 +101,14 @@ class AudioPlayerController extends ChangeNotifier {
   Duration _duration = Duration.zero;
   Duration _position = Duration.zero;
   String? _lastError;
+
+  // Live synced Surah verses & word-by-word pointer
+  List<SyncedVerseData> _verses = const [];
+  List<int> _wordCountsPerVerse = const [];
+  SurahSyncTimeline? _timeline;
+  int _activeAyahNumber = 1;
+  int _activeWordIndex = 0;
+  double _activeVerseProgress = 0.0;
 
   Timer? _sleepTimer;
   int _sleepSecondsRemaining = 0;
@@ -88,12 +137,23 @@ class AudioPlayerController extends ChangeNotifier {
   bool get stopAtEndOfSurah => _stopAtEndOfSurah;
   bool get hasSleepTimer => _sleepSecondsRemaining > 0 || _stopAtEndOfSurah;
 
+  List<SyncedVerseData> get verses => _verses;
+  SurahSyncTimeline? get syncTimeline => _timeline;
+  int get activeAyahNumber => _activeAyahNumber;
+  int get activeWordIndex => _activeWordIndex;
+  double get activeVerseProgress => _activeVerseProgress;
+
+  SyncedVerseData? get currentVerseData {
+    if (_verses.isEmpty) return null;
+    final idx = (_activeAyahNumber - 1).clamp(0, _verses.length - 1);
+    return _verses[idx];
+  }
+
   double get progress {
     if (_duration.inMilliseconds <= 0) return 0.0;
     return (_position.inMilliseconds / _duration.inMilliseconds).clamp(0.0, 1.0);
   }
 
-  /// Starts playing a reciter/moshaf/surah queue (or keeps playing seamlessly if identical).
   Future<void> playQueue({
     required ReciterInfo reciter,
     ReciterMoshaf? moshaf,
@@ -134,10 +194,18 @@ class AudioPlayerController extends ChangeNotifier {
     final activeReciter = _reciter;
     if (surah == null || activeMoshaf == null || activeReciter == null) return;
 
+    final gen = ++_loadGeneration;
     _position = Duration.zero;
     _duration = Duration.zero;
     _isBuffering = true;
     _lastError = null;
+    _timeline = null;
+    _activeAyahNumber = 1;
+    _activeWordIndex = 0;
+    _activeVerseProgress = 0.0;
+
+    // 1. Immediately populate verses from our 100% offline engine so UI is instant!
+    _loadOfflineVersesSync(surah.number);
     notifyListeners();
 
     QuranRepository.instance.updateLastListened(
@@ -145,14 +213,125 @@ class AudioPlayerController extends ChangeNotifier {
       surah: surah,
     );
 
-    try {
-      await _player.play(UrlSource(activeMoshaf.surahAudioUrl(surah.number)));
-      await _player.setPlaybackRate(_playbackRate);
-    } catch (_) {
-      _isBuffering = false;
-      _isPlaying = false;
-      _lastError = 'Impossible de charger ce flux audio.';
+    // 2. Start playback IMMEDIATELY inside the user's click gesture (critical for iOS Safari!).
+    // Wait: if we have a cached Studio timeline with syncedAudioUrl, use it right away!
+    final defaultUrl = activeMoshaf.surahAudioUrl(surah.number);
+    final title = '${surah.number}. ${surah.englishName} · ${surah.nameArabic}';
+
+    // Launch audio immediately on user gesture
+    unawaited(_backend.playUrl(
+      defaultUrl,
+      title: title,
+      artist: activeReciter.name,
+      album: 'Sami3a · ${activeMoshaf.name}',
+      playbackRate: _playbackRate,
+    ));
+
+    // 3. Fetch millisecond word/verse timestamps in parallel (never blocks audio start!)
+    final verseWordLists = _verses.map((v) => v.words).toList();
+    final fetchedTimeline = await SurahTimingService.instance.fetchTimeline(
+      reciter: activeReciter,
+      moshaf: activeMoshaf,
+      surahNumber: surah.number,
+      verseWords: verseWordLists,
+    );
+    if (gen != _loadGeneration) return;
+
+    if (fetchedTimeline != null) {
+      _timeline = fetchedTimeline;
+      // If Tier-1 Studio Word Segments provided its exact aligned Quran.com audio URL
+      // and it differs from MP3Quran's server, seamlessly switch to keep exact ms word sync!
+      final syncedUrl = fetchedTimeline.syncedAudioUrl;
+      if (syncedUrl != null &&
+          syncedUrl.isNotEmpty &&
+          syncedUrl != defaultUrl &&
+          _position.inSeconds < 6) {
+        final resumePos = _position;
+        await _backend.playUrl(
+          syncedUrl,
+          title: title,
+          artist: activeReciter.name,
+          album: 'Sami3a · ${activeMoshaf.name}',
+          playbackRate: _playbackRate,
+        );
+        if (gen == _loadGeneration && resumePos.inMilliseconds > 300) {
+          await _backend.seek(resumePos);
+        }
+      }
+      _updateLiveWordTracking();
       notifyListeners();
+    } else {
+      _maybeBuildFallbackTimeline();
+      _updateLiveWordTracking();
+      notifyListeners();
+    }
+  }
+
+  void _loadOfflineVersesSync(int surahNumber) {
+    final entries = QuranRepository.instance.engine.ayahsForSurah(surahNumber);
+    _verses = entries.map((e) {
+      final words = e.textUthmani
+          .trim()
+          .split(RegExp(r'\s+'))
+          .where((w) => w.isNotEmpty)
+          .toList();
+      return SyncedVerseData(
+        ayahNumber: e.numberInSurah,
+        globalNumber: e.globalNumber,
+        textArabic: e.textUthmani,
+        words: words,
+        french: e.frenchTranslation ?? '',
+      );
+    }).toList();
+    _wordCountsPerVerse = _verses.map((v) => v.words.length).toList();
+  }
+
+  void _maybeBuildFallbackTimeline() {
+    final surah = currentSurah;
+    if (surah == null || _verses.isEmpty || _duration.inMilliseconds <= 0) return;
+    if (_timeline != null &&
+        _timeline!.tier != SyncPrecisionTier.estimatedProportional) {
+      return;
+    }
+    _timeline = SurahTimingService.instance.buildProportionalTimeline(
+      surahNumber: surah.number,
+      totalDuration: _duration,
+      verseWords: _verses.map((v) => v.words).toList(),
+    );
+  }
+
+  void _updateLiveWordTracking() {
+    final tl = _timeline;
+    if (tl == null || _verses.isEmpty) return;
+    final hit = tl.locate(
+      _position.inMilliseconds,
+      wordCountsPerVerse: _wordCountsPerVerse,
+    );
+    if (hit != null) {
+      _activeAyahNumber = hit.ayahNumber.clamp(1, _verses.length);
+      final maxW = (_verses[_activeAyahNumber - 1].words.length - 1).clamp(0, 999);
+      _activeWordIndex = hit.wordIndex.clamp(0, maxW);
+      _activeVerseProgress = hit.verseProgress;
+    }
+  }
+
+  /// Jumps directly to a specific verse (and optional word) when user taps Lyrics!
+  Future<void> seekToVerse(int ayahNumber, {int? wordIndex}) async {
+    final tl = _timeline;
+    if (tl == null || tl.verses.isEmpty) return;
+    final vSpan = tl.verses.where((v) => v.ayahNumber == ayahNumber).firstOrNull;
+    if (vSpan == null) return;
+
+    int targetMs = vSpan.startMs;
+    if (wordIndex != null && vSpan.words.isNotEmpty) {
+      final wSpan = vSpan.words.where((w) => w.wordIndex == wordIndex).firstOrNull;
+      if (wSpan != null) {
+        targetMs = wSpan.startMs;
+      }
+    }
+    await seek(Duration(milliseconds: targetMs));
+    if (!_isPlaying) {
+      await resume();
     }
   }
 
@@ -167,21 +346,20 @@ class AudioPlayerController extends ChangeNotifier {
 
   Future<void> pause() async {
     if (!_isPlaying) return;
-    await _player.pause();
+    await _backend.pause();
     _isPlaying = false;
     notifyListeners();
   }
 
   Future<void> resume() async {
     if (!hasTrack) return;
-    await _player.resume();
-    _isPlaying = true;
-    notifyListeners();
+    await _backend.resume();
   }
 
   Future<void> seek(Duration position) async {
-    await _player.seek(position);
+    await _backend.seek(position);
     _position = position;
+    _updateLiveWordTracking();
     notifyListeners();
   }
 
@@ -212,7 +390,7 @@ class AudioPlayerController extends ChangeNotifier {
     const speeds = [0.75, 1.0, 1.25, 1.5];
     final nextIdx = (speeds.indexOf(_playbackRate) + 1) % speeds.length;
     _playbackRate = speeds[nextIdx];
-    await _player.setPlaybackRate(_playbackRate);
+    await _backend.setPlaybackRate(_playbackRate);
     notifyListeners();
   }
 
@@ -249,13 +427,15 @@ class AudioPlayerController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Stops audio completely and dismisses the floating MiniPlayerBar.
   Future<void> stopAndDismiss() async {
+    _loadGeneration++;
     _sleepTimer?.cancel();
-    await _player.stop();
+    await _backend.stop();
     _reciter = null;
     _moshaf = null;
     _surahs = const [];
+    _verses = const [];
+    _timeline = null;
     _currentIndex = 0;
     _isPlaying = false;
     _isBuffering = false;
