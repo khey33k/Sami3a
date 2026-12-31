@@ -1,0 +1,5 @@
+/audio/sds/* https://server11.mp3quran.net/sds/:splat 200!
+/audio/shur/* https://server7.mp3quran.net/shur/:splat 200!
+/audio/maher/* https://server12.mp3quran.net/maher/:splat 200!
+/audio/yasser/* https://server11.mp3quran.net/yasser/:splat 200!
+/* /index.html 200
