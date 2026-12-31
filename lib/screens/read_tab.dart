@@ -16,17 +16,24 @@ class ReadTab extends StatefulWidget {
 class _ReadTabState extends State<ReadTab> {
   late Future<List<SurahInfo>> _surahsFuture;
   final TextEditingController _searchCtrl = TextEditingController();
+  final QuranRepository _repo = QuranRepository.instance;
   String _query = '';
   String _filter = 'all'; // 'all', 'meccan', 'medinan'
 
   @override
   void initState() {
     super.initState();
-    _surahsFuture = QuranRepository.instance.fetchSurahs();
+    _repo.addListener(_onRepoUpdate);
+    _surahsFuture = _repo.fetchSurahs();
+  }
+
+  void _onRepoUpdate() {
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
+    _repo.removeListener(_onRepoUpdate);
     _searchCtrl.dispose();
     super.dispose();
   }
@@ -78,18 +85,85 @@ class _ReadTabState extends State<ReadTab> {
                         color: Sami3aColors.shazamBlue.withValues(alpha: 0.35),
                       ),
                     ),
-                    child: const Text(
+                    child: Text(
                       'المصحف',
-                      style: TextStyle(
+                      style: Sami3aTypography.quran(
                         color: Sami3aColors.shazamBlueBright,
                         fontWeight: FontWeight.bold,
-                        fontSize: 14,
+                        fontSize: 18,
+                        height: 1.2,
                       ),
                     ),
                   ),
                 ],
               ),
             ),
+
+            // Persistent "Reprendre la lecture" Banner
+            if (_repo.lastRead != null)
+              GlassCard(
+                isHighlighted: true,
+                highlightColor: Sami3aColors.gold,
+                margin: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                onTap: () {
+                  final lr = _repo.lastRead!;
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => ReaderScreen(
+                        surah: SurahInfo(
+                          number: lr.surahNumber,
+                          nameArabic: lr.surahArabicName,
+                          englishName: lr.surahEnglishName,
+                        ),
+                        highlightAyahNumber: lr.ayahNumber,
+                      ),
+                    ),
+                  );
+                },
+                child: Row(
+                  children: [
+                    const Icon(Icons.bookmark_rounded, color: Sami3aColors.gold, size: 22),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'REPRENDRE LA LECTURE',
+                            style: TextStyle(
+                              color: Sami3aColors.gold,
+                              fontSize: 10,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 1.2,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            'Sourate ${_repo.lastRead!.surahEnglishName} • Verset ${_repo.lastRead!.ayahNumber}',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w700,
+                              fontSize: 14,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Text(
+                      _repo.lastRead!.surahArabicName,
+                      style: Sami3aTypography.quran(
+                        fontSize: 20,
+                        color: Sami3aColors.goldSoft,
+                        height: 1.3,
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    const Icon(Icons.chevron_right_rounded, color: Colors.white54),
+                  ],
+                ),
+              ),
 
             // Search Bar
             Padding(
@@ -281,10 +355,11 @@ class _ReadTabState extends State<ReadTab> {
                             ),
                             Text(
                               surah.nameArabic,
-                              style: const TextStyle(
+                              style: Sami3aTypography.quran(
                                 color: Sami3aColors.goldSoft,
-                                fontSize: 20,
-                                fontWeight: FontWeight.w600,
+                                fontSize: 22,
+                                fontWeight: FontWeight.w700,
+                                height: 1.3,
                               ),
                             ),
                           ],
@@ -365,16 +440,21 @@ class _ReaderScreenState extends State<ReaderScreen> {
   final AudioPlayer _ayahPlayer = AudioPlayer();
   final ScrollController _scrollController = ScrollController();
 
-  double _arabicFontSize = 28;
-  bool _showPhonetic = true;
-  bool _showFrench = true;
+  late double _arabicFontSize;
+  late bool _showPhonetic;
+  late bool _showFrench;
   int? _playingAyahGlobal;
   bool _hasAutoScrolled = false;
 
   @override
   void initState() {
     super.initState();
-    _versesFuture = QuranRepository.instance.fetchSurahVerses(widget.surah.number);
+    final repo = QuranRepository.instance;
+    _arabicFontSize = repo.readerFontSize;
+    _showPhonetic = repo.readerShowPhonetic;
+    _showFrench = repo.readerShowFrench;
+    _versesFuture = repo.fetchSurahVerses(widget.surah.number);
+    repo.updateLastRead(widget.surah, widget.highlightAyahNumber ?? 1);
     _ayahPlayer.onPlayerComplete.listen((_) {
       if (mounted) setState(() => _playingAyahGlobal = null);
     });
@@ -445,12 +525,20 @@ class _ReaderScreenState extends State<ReaderScreen> {
           IconButton(
             tooltip: 'Réduire la taille',
             icon: const Icon(Icons.text_decrease_rounded, size: 20),
-            onPressed: () => setState(() => _arabicFontSize = (_arabicFontSize - 2).clamp(20, 42)),
+            onPressed: () {
+              final next = (_arabicFontSize - 2).clamp(20.0, 44.0);
+              setState(() => _arabicFontSize = next);
+              QuranRepository.instance.updateReaderPrefs(fontSize: next);
+            },
           ),
           IconButton(
             tooltip: 'Agrandir la taille',
             icon: const Icon(Icons.text_increase_rounded, size: 20),
-            onPressed: () => setState(() => _arabicFontSize = (_arabicFontSize + 2).clamp(20, 42)),
+            onPressed: () {
+              final next = (_arabicFontSize + 2).clamp(20.0, 44.0);
+              setState(() => _arabicFontSize = next);
+              QuranRepository.instance.updateReaderPrefs(fontSize: next);
+            },
           ),
         ],
       ),
@@ -465,13 +553,19 @@ class _ReaderScreenState extends State<ReaderScreen> {
                 _FilterChip(
                   label: 'Phonétique',
                   selected: _showPhonetic,
-                  onTap: () => setState(() => _showPhonetic = !_showPhonetic),
+                  onTap: () {
+                    setState(() => _showPhonetic = !_showPhonetic);
+                    QuranRepository.instance.updateReaderPrefs(showPhonetic: _showPhonetic);
+                  },
                 ),
                 const SizedBox(width: 10),
                 _FilterChip(
                   label: 'Traduction FR',
                   selected: _showFrench,
-                  onTap: () => setState(() => _showFrench = !_showFrench),
+                  onTap: () {
+                    setState(() => _showFrench = !_showFrench);
+                    QuranRepository.instance.updateReaderPrefs(showFrench: _showFrench);
+                  },
                 ),
               ],
             ),
@@ -524,6 +618,15 @@ class _ReaderScreenState extends State<ReaderScreen> {
                     final isPlaying = _playingAyahGlobal == globalNum && globalNum > 0;
 
                     return GlassCard(
+                      onTap: () {
+                        QuranRepository.instance.updateLastRead(widget.surah, ayahNum);
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text('Marque-page enregistré : verset $ayahNum'),
+                            duration: const Duration(seconds: 1),
+                          ),
+                        );
+                      },
                       isHighlighted: isHighlighted || isPlaying,
                       highlightColor: isHighlighted
                           ? Sami3aColors.gold
@@ -605,10 +708,10 @@ class _ReaderScreenState extends State<ReaderScreen> {
                             v['ar'] ?? '',
                             textAlign: TextAlign.right,
                             textDirection: TextDirection.rtl,
-                            style: TextStyle(
+                            style: Sami3aTypography.quran(
                               fontSize: _arabicFontSize,
                               color: Colors.white,
-                              height: 1.85,
+                              height: 2.0,
                             ),
                           ),
                           if (_showPhonetic && (v['ph']?.isNotEmpty ?? false)) ...[

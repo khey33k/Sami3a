@@ -5,45 +5,76 @@ import 'package:flutter/services.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 import '../models/quran_models.dart';
 import '../services/quran_detection_engine.dart';
+import '../services/quran_repository.dart';
 import '../services/tts_helper.dart';
 import '../theme/sami3a_theme.dart';
 
 // ============================================================
-// ONGLET APPRENDRE — MENU ACADÉMIE
+// ONGLET APPRENDRE — MENU ACADÉMIE AVEC PROGRESSION PERSISTANTE
 // ============================================================
 class LearnTab extends StatelessWidget {
   const LearnTab({super.key});
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.only(bottom: 100),
-          children: [
-            const Padding(
-              padding: EdgeInsets.fromLTRB(20, 14, 20, 12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Académie',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 26,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: -0.3,
-                    ),
+    final repo = QuranRepository.instance;
+    return ListenableBuilder(
+      listenable: repo,
+      builder: (context, _) {
+        final stats = repo.academyStats;
+        return Scaffold(
+          backgroundColor: Colors.transparent,
+          body: SafeArea(
+            child: ListView(
+              padding: const EdgeInsets.only(bottom: 100),
+              children: [
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(20, 14, 20, 10),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Académie',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 26,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.3,
+                        ),
+                      ),
+                      SizedBox(height: 2),
+                      Text(
+                        'Coach vocal IA, alphabet, harakats & tajwid',
+                        style: TextStyle(color: Sami3aColors.textMuted, fontSize: 13),
+                      ),
+                    ],
                   ),
-                  SizedBox(height: 2),
-                  Text(
-                    'Coach vocal IA, alphabet, harakats & tajwid',
-                    style: TextStyle(color: Sami3aColors.textMuted, fontSize: 13),
+                ),
+                // Persistent Academy Progress Card
+                GlassCard(
+                  margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceAround,
+                    children: [
+                      _StatPill(
+                        value: '${stats.totalCorrect}/${stats.totalAnswered}',
+                        label: 'Quiz réussis',
+                        color: Sami3aColors.shazamCyan,
+                      ),
+                      _StatPill(
+                        value: '🔥 ${stats.bestStreak}',
+                        label: 'Meilleure série',
+                        color: Sami3aColors.gold,
+                      ),
+                      _StatPill(
+                        value: '${stats.completedLessons.length}/4',
+                        label: 'Leçons vues',
+                        color: Sami3aColors.emerald,
+                      ),
+                    ],
                   ),
-                ],
-              ),
-            ),
+                ),
             GlassCard(
               isHighlighted: true,
               highlightColor: Sami3aColors.shazamBlueBright,
@@ -187,7 +218,27 @@ class LearnTab extends StatelessWidget {
         ),
       ),
     );
+      },
+    );
   }
+}
+
+class _StatPill extends StatelessWidget {
+  final String value, label;
+  final Color color;
+  const _StatPill({required this.value, required this.label, required this.color});
+
+  @override
+  Widget build(BuildContext context) => Column(
+        children: [
+          Text(
+            value,
+            style: TextStyle(color: color, fontSize: 17, fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: 2),
+          Text(label, style: const TextStyle(color: Colors.white54, fontSize: 11)),
+        ],
+      );
 }
 
 class _SectionHeader extends StatelessWidget {
@@ -326,6 +377,12 @@ class AlphabetLessonScreen extends StatefulWidget {
 class _AlphabetLessonScreenState extends State<AlphabetLessonScreen> {
   int? _selected;
   final AudioPlayer _audioPlayer = AudioPlayer();
+
+  @override
+  void initState() {
+    super.initState();
+    QuranRepository.instance.markLessonCompleted('alphabet');
+  }
 
   @override
   void dispose() {
@@ -538,10 +595,11 @@ class _LetterQuizScreenState extends State<LetterQuizScreen> {
   void _answer(int i) {
     if (_answered) return;
     HapticFeedback.selectionClick();
+    final isRight = _options[i].letter == _deck[_idx].letter;
     setState(() {
       _answered = true;
       _chosen = i;
-      if (_options[i].letter == _deck[_idx].letter) {
+      if (isRight) {
         _score++;
         _streak++;
         _best = max(_best, _streak);
@@ -549,6 +607,7 @@ class _LetterQuizScreenState extends State<LetterQuizScreen> {
         _streak = 0;
       }
     });
+    QuranRepository.instance.recordQuizAnswer(correct: isRight, currentStreak: _streak);
   }
 
   void _next() {
@@ -961,6 +1020,12 @@ class _HarakatLessonScreenState extends State<HarakatLessonScreen> {
   int _page = 0;
 
   @override
+  void initState() {
+    super.initState();
+    QuranRepository.instance.markLessonCompleted('harakats');
+  }
+
+  @override
   Widget build(BuildContext context) {
     final h = kHarakats[_page];
     return Scaffold(
@@ -1312,6 +1377,12 @@ class _LetterFormsScreenState extends State<LetterFormsScreen> {
   final AudioPlayer _audioPlayer = AudioPlayer();
 
   @override
+  void initState() {
+    super.initState();
+    QuranRepository.instance.markLessonCompleted('forms');
+  }
+
+  @override
   void dispose() {
     _audioPlayer.dispose();
     super.dispose();
@@ -1489,6 +1560,12 @@ class WaslaLessonScreen extends StatefulWidget {
 
 class _WaslaLessonScreenState extends State<WaslaLessonScreen> {
   int _page = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    QuranRepository.instance.markLessonCompleted('wasla');
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1860,10 +1937,11 @@ class _MasterQuizScreenState extends State<MasterQuizScreen> {
   void _answer(int i) {
     if (_answered) return;
     _total++;
+    final isRight = _q.options[i] == _q.correct;
     setState(() {
       _answered = true;
       _chosen = i;
-      if (_q.options[i] == _q.correct) {
+      if (isRight) {
         _score++;
         _streak++;
         _best = max(_best, _streak);
@@ -1871,6 +1949,7 @@ class _MasterQuizScreenState extends State<MasterQuizScreen> {
         _streak = 0;
       }
     });
+    QuranRepository.instance.recordQuizAnswer(correct: isRight, currentStreak: _streak);
   }
 
   void _next() => setState(() {
@@ -2238,10 +2317,11 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
                                     ),
                                     child: Text(
                                       w.expectedWord,
-                                      style: TextStyle(
-                                        fontSize: 30,
+                                      style: Sami3aTypography.quran(
+                                        fontSize: 32,
                                         color: color,
                                         fontWeight: FontWeight.bold,
+                                        height: 1.5,
                                       ),
                                     ),
                                   );
@@ -2253,11 +2333,11 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
                               target['ar']!,
                               textDirection: TextDirection.rtl,
                               textAlign: TextAlign.center,
-                              style: const TextStyle(
-                                fontSize: 32,
+                              style: Sami3aTypography.quran(
+                                fontSize: 34,
                                 color: Sami3aColors.goldSoft,
                                 fontWeight: FontWeight.bold,
-                                height: 1.7,
+                                height: 1.8,
                               ),
                             ),
                           const SizedBox(height: 14),

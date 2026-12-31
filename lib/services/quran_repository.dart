@@ -1,7 +1,9 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import '../models/quran_models.dart';
+import 'persistence_service.dart';
 import 'quran_detection_engine.dart';
 
 /// Verse details fetched on demand (French translation + phonetic transliteration).
@@ -11,7 +13,8 @@ class AyahEnrichment {
   const AyahEnrichment({required this.french, required this.transliteration});
 }
 
-/// Centralized repository for Quran API calls, in-memory caching, and detection history.
+/// Centralized repository for offline-first Quran data, Tafsir, persistence,
+/// Academy progress, and AI Whisper / Reciter settings.
 class QuranRepository extends ChangeNotifier {
   QuranRepository._() {
     engine.loadOfflineCoreCorpus();
@@ -20,23 +23,69 @@ class QuranRepository extends ChangeNotifier {
   static final QuranRepository instance = QuranRepository._();
 
   final QuranDetectionEngine engine = QuranDetectionEngine();
+  final PersistenceService _persistence = PersistenceService.instance;
 
   bool _isLoadingFullQuran = false;
   bool _hasLoadError = false;
+  bool _isOfflineBundleActive = false;
+  bool _hydratedPersistence = false;
   String? _loadErrorMessage;
 
   List<SurahInfo>? _surahsCache;
   final Map<int, List<Map<String, String>>> _surahDetailCache = {};
   final Map<int, AyahEnrichment> _ayahEnrichmentCache = {};
+  final Map<int, TafsirInfo> _tafsirCache = {};
   final List<RecognitionHistoryItem> _history = [];
+
+  LastReadPosition? _lastRead;
+  AcademyStats _academyStats = const AcademyStats();
+
+  // Reader preferences
+  double _readerFontSize = 28.0;
+  bool _readerShowPhonetic = true;
+  bool _readerShowFrench = true;
+
+  // AI Detection / Whisper / Reciter configuration
+  DetectionMode _detectionMode = DetectionMode.hybridNative;
+  WhisperProvider _whisperProvider = WhisperProvider.huggingfaceTarteel;
+  String _whisperApiKey = '';
+  String _customWhisperUrl = '';
+  String _reciterApiUrl = '';
 
   bool get isLoadingFullQuran => _isLoadingFullQuran;
   bool get isFullQuranReady => engine.isFullQuranLoaded;
+  bool get isOfflineBundleActive => _isOfflineBundleActive;
   bool get hasLoadError => _hasLoadError;
   String? get loadErrorMessage => _loadErrorMessage;
   List<RecognitionHistoryItem> get history => List.unmodifiable(_history);
 
+  LastReadPosition? get lastRead => _lastRead;
+  AcademyStats get academyStats => _academyStats;
+  double get readerFontSize => _readerFontSize;
+  bool get readerShowPhonetic => _readerShowPhonetic;
+  bool get readerShowFrench => _readerShowFrench;
+
+  DetectionMode get detectionMode => _detectionMode;
+  WhisperProvider get whisperProvider => _whisperProvider;
+  String get whisperApiKey => _whisperApiKey;
+  String get customWhisperUrl => _customWhisperUrl;
+  String get reciterApiUrl => _reciterApiUrl;
+
+  bool get isWhisperConfigured {
+    switch (_whisperProvider) {
+      case WhisperProvider.huggingfaceTarteel:
+      case WhisperProvider.openaiWhisper:
+        return _whisperApiKey.trim().isNotEmpty;
+      case WhisperProvider.customServer:
+        return _customWhisperUrl.trim().isNotEmpty;
+    }
+  }
+
+  /// Hydrates local offline Quran asset + all persistent user state on app launch.
   Future<void> ensureFullQuranLoaded({bool force = false}) async {
+    if (!_hydratedPersistence) {
+      await _hydrateSettingsAndStats();
+    }
     if (engine.isFullQuranLoaded && !force) return;
     if (_isLoadingFullQuran) return;
 
@@ -45,6 +94,22 @@ class QuranRepository extends ChangeNotifier {
     _loadErrorMessage = null;
     notifyListeners();
 
+    // 1. Offline-first: load bundled 114-surah / 6,236-ayah JSON asset!
+    try {
+      final rawAsset = await rootBundle.loadString('assets/quran_offline.json');
+      final decoded = json.decode(rawAsset) as List<dynamic>;
+      final surahs = engine.indexFromCompactBundle(decoded);
+      _surahsCache = surahs;
+      _isOfflineBundleActive = true;
+      await _restorePersistedHistory();
+      _isLoadingFullQuran = false;
+      notifyListeners();
+      return;
+    } catch (_) {
+      // Fall through to remote AlQuran.cloud API if asset unavailable (e.g. unit test)
+    }
+
+    // 2. Fallback: remote API download
     try {
       final results = await Future.wait([
         http
@@ -72,10 +137,11 @@ class QuranRepository extends ChangeNotifier {
         _surahsCache ??= sSurahs
             .map((e) => SurahInfo.fromJson(e as Map<String, dynamic>))
             .toList();
+        await _restorePersistedHistory();
       } else {
         throw Exception('Format de données inattendu');
       }
-    } catch (e) {
+    } catch (_) {
       _hasLoadError = true;
       _loadErrorMessage = 'Mode hors-ligne actif (sourates essentielles disponibles)';
     } finally {
@@ -84,7 +150,66 @@ class QuranRepository extends ChangeNotifier {
     }
   }
 
+  Future<void> _hydrateSettingsAndStats() async {
+    _hydratedPersistence = true;
+    final last = await _persistence.loadLastRead();
+    final stats = await _persistence.loadAcademyStats();
+    final reader = await _persistence.loadReaderPrefs();
+    final ai = await _persistence.loadAiConfig();
+
+    _lastRead = last;
+    _academyStats = stats;
+    _readerFontSize = reader.fontSize;
+    _readerShowPhonetic = reader.showPhonetic;
+    _readerShowFrench = reader.showFrench;
+    _detectionMode = ai.detectionMode;
+    _whisperProvider = ai.whisperProvider;
+    _whisperApiKey = ai.apiKey;
+    _customWhisperUrl = ai.customWhisperUrl;
+    _reciterApiUrl = ai.reciterApiUrl;
+    notifyListeners();
+  }
+
+  Future<void> _restorePersistedHistory() async {
+    if (_history.isNotEmpty) return;
+    final raw = await _persistence.loadRawHistory();
+    for (final item in raw) {
+      final globalNum = (item['g'] as num?)?.toInt();
+      if (globalNum == null) continue;
+      final ayah = engine.ayahByGlobalNumber(globalNum);
+      if (ayah == null) continue;
+      final nextGlobal = (item['ng'] as num?)?.toInt();
+      final nextAyah = nextGlobal != null ? engine.ayahByGlobalNumber(nextGlobal) : null;
+      final stIdx = ((item['st'] as num?)?.toInt() ?? 0).clamp(0, MatchStrategy.values.length - 1);
+      final srcIdx =
+          ((item['src'] as num?)?.toInt() ?? 0).clamp(0, DetectionSource.values.length - 1);
+
+      _history.add(RecognitionHistoryItem(
+        match: DetectionMatch(
+          primaryAyah: ayah,
+          nextAyah: nextAyah,
+          confidence: (item['c'] as num?)?.toDouble() ?? 0.9,
+          strategy: MatchStrategy.values[stIdx],
+          source: DetectionSource.values[srcIdx],
+          matchedQuery: (item['q'] as String?) ?? '',
+        ),
+        timestamp: DateTime.fromMillisecondsSinceEpoch(
+          (item['ts'] as num?)?.toInt() ?? DateTime.now().millisecondsSinceEpoch,
+        ),
+        isFavorite: (item['fav'] as bool?) ?? false,
+      ));
+    }
+  }
+
+  Future<void> _persistHistory() async {
+    await _persistence.saveRawHistory(_history.map((e) => e.toCompactJson()).toList());
+  }
+
   Future<List<SurahInfo>> fetchSurahs() async {
+    if (_surahsCache != null && _surahsCache!.isNotEmpty) {
+      return _surahsCache!;
+    }
+    await ensureFullQuranLoaded();
     if (_surahsCache != null && _surahsCache!.isNotEmpty) {
       return _surahsCache!;
     }
@@ -101,11 +226,46 @@ class QuranRepository extends ChangeNotifier {
     return _surahsCache!;
   }
 
-  /// Fetches Uthmani Arabic, French Hamidullah translation, and transliteration for a surah.
+  /// Offline-first Surah verses loader: immediately returns Uthmani + French from the
+  /// local offline bundle, and enriches with phonetics online when available.
   Future<List<Map<String, String>>> fetchSurahVerses(int surahNumber) async {
     if (_surahDetailCache.containsKey(surahNumber)) {
       return _surahDetailCache[surahNumber]!;
     }
+
+    await ensureFullQuranLoaded();
+    final localAyahs = engine.ayahsForSurah(surahNumber);
+
+    List<String> phonetics = const [];
+    try {
+      final phResp = await http
+          .get(Uri.parse('https://api.alquran.cloud/v1/surah/$surahNumber/en.transliteration'))
+          .timeout(const Duration(seconds: 8));
+      if (phResp.statusCode == 200) {
+        final phList = json.decode(phResp.body)['data']['ayahs'] as List<dynamic>;
+        phonetics = phList.map((e) => '${e['text']}').toList();
+      }
+    } catch (_) {
+      // Offline mode: continue smoothly with Arabic + French from local bundle!
+    }
+
+    if (localAyahs.isNotEmpty) {
+      final verses = <Map<String, String>>[];
+      for (int i = 0; i < localAyahs.length; i++) {
+        final a = localAyahs[i];
+        verses.add({
+          'globalNumber': '${a.globalNumber}',
+          'numberInSurah': '${a.numberInSurah}',
+          'ar': a.textUthmani,
+          'fr': a.frenchTranslation ?? '',
+          'ph': i < phonetics.length ? phonetics[i] : (a.transliteration ?? ''),
+        });
+      }
+      _surahDetailCache[surahNumber] = verses;
+      return verses;
+    }
+
+    // Fallback full remote fetch
     final results = await Future.wait([
       http
           .get(Uri.parse('https://api.alquran.cloud/v1/surah/$surahNumber/quran-uthmani'))
@@ -138,49 +298,104 @@ class QuranRepository extends ChangeNotifier {
 
   /// Fetches French translation + transliteration for a single matched ayah.
   Future<AyahEnrichment?> fetchAyahEnrichment(AyahEntry ayah) async {
-    if (ayah.frenchTranslation != null && ayah.transliteration != null) {
-      return AyahEnrichment(
-        french: ayah.frenchTranslation!,
-        transliteration: ayah.transliteration!,
-      );
-    }
     if (_ayahEnrichmentCache.containsKey(ayah.globalNumber)) {
       return _ayahEnrichmentCache[ayah.globalNumber];
     }
+    String frText = ayah.frenchTranslation ?? '';
+    String phText = ayah.transliteration ?? '';
+
+    if (frText.isNotEmpty && phText.isNotEmpty) {
+      return AyahEnrichment(french: frText, transliteration: phText);
+    }
+
     try {
       final resp = await http
           .get(Uri.parse(
             'https://api.alquran.cloud/v1/ayah/${ayah.globalNumber}/editions/fr.hamidullah,en.transliteration',
           ))
-          .timeout(const Duration(seconds: 10));
-      if (resp.statusCode != 200) return null;
-      final list = json.decode(resp.body)['data'] as List<dynamic>;
-      if (list.length >= 2) {
-        final enrichment = AyahEnrichment(
-          french: '${list[0]['text']}',
-          transliteration: '${list[1]['text']}',
-        );
-        _ayahEnrichmentCache[ayah.globalNumber] = enrichment;
-        return enrichment;
+          .timeout(const Duration(seconds: 8));
+      if (resp.statusCode == 200) {
+        final list = json.decode(resp.body)['data'] as List<dynamic>;
+        if (list.length >= 2) {
+          frText = '${list[0]['text']}';
+          phText = '${list[1]['text']}';
+          final enrichment = AyahEnrichment(french: frText, transliteration: phText);
+          _ayahEnrichmentCache[ayah.globalNumber] = enrichment;
+          return enrichment;
+        }
       }
     } catch (_) {
-      // Non-blocking: UI gracefully falls back to Arabic text only
+      // Offline fallback: return local French translation if available
+    }
+
+    if (frText.isNotEmpty) {
+      return AyahEnrichment(french: frText, transliteration: phText);
     }
     return null;
   }
 
+  /// Fetches Tafsir Al-Muyassar + contextual revelation note for a verse.
+  Future<TafsirInfo> fetchTafsir(AyahEntry ayah) async {
+    if (_tafsirCache.containsKey(ayah.globalNumber)) {
+      return _tafsirCache[ayah.globalNumber]!;
+    }
+
+    final surah = ayah.toSurahInfo();
+    final revelationNote =
+        'Sourate ${ayah.surahEnglishName} (${ayah.surahNameArabic}) — sourate ${surah.revelationLabelFr.toLowerCase()} n°${ayah.surahNumber}, comprenant ${ayah.totalAyahsInSurah} versets. Ce passage correspond au verset ${ayah.numberInSurah}.';
+
+    String muyassar = '';
+    String french = ayah.frenchTranslation ?? '';
+    bool offlineFallback = false;
+
+    try {
+      final resp = await http
+          .get(Uri.parse(
+            'https://api.alquran.cloud/v1/ayah/${ayah.globalNumber}/editions/ar.muyassar,fr.hamidullah',
+          ))
+          .timeout(const Duration(seconds: 10));
+      if (resp.statusCode == 200) {
+        final list = json.decode(resp.body)['data'] as List<dynamic>;
+        if (list.isNotEmpty) muyassar = '${list[0]['text']}';
+        if (list.length > 1 && french.isEmpty) french = '${list[1]['text']}';
+      } else {
+        offlineFallback = true;
+      }
+    } catch (_) {
+      offlineFallback = true;
+    }
+
+    final info = TafsirInfo(
+      arabicMuyassar: muyassar.isNotEmpty
+          ? muyassar
+          : 'التفسير الميسر غير متاح حالياً بدون اتصال بالإنترنت.',
+      frenchTranslation: french,
+      revelationNote: revelationNote,
+      isFromCacheOrOffline: offlineFallback,
+    );
+    if (!offlineFallback) {
+      _tafsirCache[ayah.globalNumber] = info;
+    }
+    return info;
+  }
+
   void addHistory(DetectionMatch match) {
-    // Avoid duplicating the exact same verse consecutively
-    _history.removeWhere((item) =>
-        item.match.primaryAyah.globalNumber == match.primaryAyah.globalNumber &&
-        !item.isFavorite);
+    final existingFav = isFavorite(match.primaryAyah.globalNumber);
+    _history.removeWhere(
+      (item) => item.match.primaryAyah.globalNumber == match.primaryAyah.globalNumber,
+    );
     _history.insert(
       0,
-      RecognitionHistoryItem(match: match, timestamp: DateTime.now()),
+      RecognitionHistoryItem(
+        match: match,
+        timestamp: DateTime.now(),
+        isFavorite: existingFav,
+      ),
     );
-    if (_history.length > 50) {
+    if (_history.length > 60) {
       _history.removeLast();
     }
+    _persistHistory();
     notifyListeners();
   }
 
@@ -190,6 +405,7 @@ class QuranRepository extends ChangeNotifier {
     );
     if (idx != -1) {
       _history[idx] = _history[idx].copyWith(isFavorite: !_history[idx].isFavorite);
+      _persistHistory();
       notifyListeners();
     }
   }
@@ -202,6 +418,78 @@ class QuranRepository extends ChangeNotifier {
 
   void clearHistory() {
     _history.removeWhere((h) => !h.isFavorite);
+    _persistHistory();
+    notifyListeners();
+  }
+
+  Future<void> updateLastRead(SurahInfo surah, int ayahNumber) async {
+    _lastRead = LastReadPosition(
+      surahNumber: surah.number,
+      surahEnglishName: surah.englishName,
+      surahArabicName: surah.nameArabic,
+      ayahNumber: ayahNumber,
+      updatedAt: DateTime.now(),
+    );
+    await _persistence.saveLastRead(_lastRead!);
+    notifyListeners();
+  }
+
+  Future<void> updateReaderPrefs({
+    double? fontSize,
+    bool? showPhonetic,
+    bool? showFrench,
+  }) async {
+    _readerFontSize = fontSize ?? _readerFontSize;
+    _readerShowPhonetic = showPhonetic ?? _readerShowPhonetic;
+    _readerShowFrench = showFrench ?? _readerShowFrench;
+    await _persistence.saveReaderPrefs(
+      fontSize: _readerFontSize,
+      showPhonetic: _readerShowPhonetic,
+      showFrench: _readerShowFrench,
+    );
+    notifyListeners();
+  }
+
+  Future<void> recordQuizAnswer({required bool correct, required int currentStreak}) async {
+    _academyStats = _academyStats.copyWith(
+      totalAnswered: _academyStats.totalAnswered + 1,
+      totalCorrect: _academyStats.totalCorrect + (correct ? 1 : 0),
+      bestStreak: currentStreak > _academyStats.bestStreak
+          ? currentStreak
+          : _academyStats.bestStreak,
+    );
+    await _persistence.saveAcademyStats(_academyStats);
+    notifyListeners();
+  }
+
+  Future<void> markLessonCompleted(String lessonId) async {
+    if (_academyStats.completedLessons.contains(lessonId)) return;
+    final updated = {..._academyStats.completedLessons, lessonId};
+    _academyStats = _academyStats.copyWith(completedLessons: updated);
+    await _persistence.saveAcademyStats(_academyStats);
+    notifyListeners();
+  }
+
+  Future<void> updateAiConfig({
+    DetectionMode? detectionMode,
+    WhisperProvider? whisperProvider,
+    String? apiKey,
+    String? customWhisperUrl,
+    String? reciterApiUrl,
+  }) async {
+    _detectionMode = detectionMode ?? _detectionMode;
+    _whisperProvider = whisperProvider ?? _whisperProvider;
+    _whisperApiKey = apiKey ?? _whisperApiKey;
+    _customWhisperUrl = customWhisperUrl ?? _customWhisperUrl;
+    _reciterApiUrl = reciterApiUrl ?? _reciterApiUrl;
+
+    await _persistence.saveAiConfig(
+      detectionMode: _detectionMode,
+      whisperProvider: _whisperProvider,
+      apiKey: _whisperApiKey,
+      customWhisperUrl: _customWhisperUrl,
+      reciterApiUrl: _reciterApiUrl,
+    );
     notifyListeners();
   }
 }

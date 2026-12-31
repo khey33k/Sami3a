@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quran_shazam/models/quran_models.dart';
 import 'package:quran_shazam/services/quran_detection_engine.dart';
+import 'package:quran_shazam/services/reciter_fingerprint_service.dart';
 
 void main() {
   late QuranDetectionEngine engine;
@@ -100,6 +101,26 @@ void main() {
       expect(eval.isPerfect, isFalse);
       expect(eval.wordDiffs[2].status, WordDiffStatus.missing);
       expect(eval.wordDiffs[3].status, WordDiffStatus.correct);
+    });
+  });
+
+  group('Context Window & Reciter Acoustic Fingerprint', () {
+    test('returns surrounding context verses (N-1, N, N+1)', () {
+      final match = engine.search('الله الصمد').first;
+      final ctx = engine.getContextWindow(match.primaryAyah, radius: 1);
+      expect(ctx.map((a) => a.numberInSurah).toList(), [1, 2, 3]);
+    });
+
+    test('estimates reciter probability distribution from telemetry', () {
+      final pred = ReciterFingerprintService.analyzeTelemetry(
+        soundLevels: [0.1, 0.7, 0.8, 0.2, 0.9, 0.6, 0.15, 0.85],
+        elapsed: const Duration(seconds: 6),
+        wordCount: 7,
+      );
+      expect(pred, isNotNull);
+      expect(pred!.topMatch.probability, greaterThan(0.15));
+      expect(pred.alternatives.length, 2);
+      expect(pred.wordsPerMinute, greaterThan(30));
     });
   });
 }

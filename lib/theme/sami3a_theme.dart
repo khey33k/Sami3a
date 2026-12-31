@@ -32,6 +32,26 @@ class Sami3aColors {
   static const Color borderSubtle = Color(0x1FFFFFFF);
 }
 
+/// Dedicated Quranic typography helper using the bundled offline Amiri Naskh font.
+class Sami3aTypography {
+  static const String quranFontFamily = 'Amiri';
+
+  static TextStyle quran({
+    double fontSize = 28,
+    Color color = Colors.white,
+    FontWeight fontWeight = FontWeight.w400,
+    double height = 1.95,
+  }) {
+    return TextStyle(
+      fontFamily: quranFontFamily,
+      fontSize: fontSize,
+      color: color,
+      fontWeight: fontWeight,
+      height: height,
+    );
+  }
+}
+
 class Sami3aTheme {
   static ThemeData get darkTheme {
     return ThemeData(

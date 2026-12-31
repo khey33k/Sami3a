@@ -2,6 +2,7 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 import '../models/quran_models.dart';
 import '../services/quran_repository.dart';
+import '../services/reciter_fingerprint_service.dart';
 import '../theme/sami3a_theme.dart';
 
 /// Upgraded Audio / Récitateurs tab with expanded reciters, surah search,
@@ -9,44 +10,7 @@ import '../theme/sami3a_theme.dart';
 class AudioTab extends StatelessWidget {
   const AudioTab({super.key});
 
-  static const List<ReciterInfo> reciters = [
-    ReciterInfo(
-      key: 'afs',
-      name: 'Mishary Rashid Alafasy',
-      style: 'Hafs · Voix claire & mélodieuse',
-      server: '8',
-    ),
-    ReciterInfo(
-      key: 'sds',
-      name: 'Abdul Rahman Al-Sudais',
-      style: 'Imam de La Mecque · Masjid Al-Haram',
-      server: '11',
-    ),
-    ReciterInfo(
-      key: 'maher',
-      name: 'Maher Al-Muaiqly',
-      style: 'Imam de La Mecque · Récitation posée',
-      server: '12',
-    ),
-    ReciterInfo(
-      key: 'yasser',
-      name: 'Yasser Al-Dosari',
-      style: 'Imam de La Mecque · Style émouvant',
-      server: '11',
-    ),
-    ReciterInfo(
-      key: 'shur',
-      name: 'Saud Al-Shuraim',
-      style: 'Hafs · Rythme fluide',
-      server: '7',
-    ),
-    ReciterInfo(
-      key: 's_gmd',
-      name: 'Saad Al-Ghamdi',
-      style: 'Hafs · Idéal pour la mémorisation',
-      server: '7',
-    ),
-  ];
+  static const List<ReciterInfo> reciters = ReciterFingerprintService.catalog;
 
   @override
   Widget build(BuildContext context) {
@@ -296,9 +260,10 @@ class _AudioSurahListState extends State<AudioSurahList> {
                           ),
                           Text(
                             surah.nameArabic,
-                            style: const TextStyle(
+                            style: Sami3aTypography.quran(
                               color: Sami3aColors.goldSoft,
-                              fontSize: 18,
+                              fontSize: 21,
+                              height: 1.3,
                             ),
                           ),
                         ],
@@ -492,10 +457,11 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
                           children: [
                             Text(
                               _surah.nameArabic,
-                              style: const TextStyle(
+                              style: Sami3aTypography.quran(
                                 color: Sami3aColors.goldSoft,
-                                fontSize: 34,
+                                fontSize: 38,
                                 fontWeight: FontWeight.bold,
+                                height: 1.35,
                               ),
                             ),
                             const SizedBox(height: 12),

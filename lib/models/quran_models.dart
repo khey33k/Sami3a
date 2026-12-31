@@ -92,12 +92,32 @@ enum MatchStrategy {
   phonetic,
 }
 
+enum DetectionSource {
+  nativeSpeech,
+  whisperQuranAi,
+  textSearch,
+  autoSami3a,
+}
+
+enum DetectionMode {
+  hybridNative,
+  whisperQuranAi,
+}
+
+enum WhisperProvider {
+  huggingfaceTarteel,
+  openaiWhisper,
+  customServer,
+}
+
 class DetectionMatch {
   final AyahEntry primaryAyah;
   final AyahEntry? nextAyah;
   final double confidence; // 0.0 .. 1.0
   final MatchStrategy strategy;
   final String matchedQuery;
+  final DetectionSource source;
+  final ReciterPrediction? reciterPrediction;
 
   const DetectionMatch({
     required this.primaryAyah,
@@ -105,7 +125,23 @@ class DetectionMatch {
     required this.confidence,
     required this.strategy,
     required this.matchedQuery,
+    this.source = DetectionSource.nativeSpeech,
+    this.reciterPrediction,
   });
+
+  DetectionMatch copyWith({
+    DetectionSource? source,
+    ReciterPrediction? reciterPrediction,
+  }) =>
+      DetectionMatch(
+        primaryAyah: primaryAyah,
+        nextAyah: nextAyah,
+        confidence: confidence,
+        strategy: strategy,
+        matchedQuery: matchedQuery,
+        source: source ?? this.source,
+        reciterPrediction: reciterPrediction ?? this.reciterPrediction,
+      );
 
   int get confidencePercent => (confidence * 100).round().clamp(1, 100);
 
@@ -126,6 +162,19 @@ class DetectionMatch {
         return 'Correspondance intelligente';
       case MatchStrategy.phonetic:
         return 'Correspondance phonétique';
+    }
+  }
+
+  String get sourceLabelFr {
+    switch (source) {
+      case DetectionSource.nativeSpeech:
+        return 'Micro + Phonétique';
+      case DetectionSource.whisperQuranAi:
+        return 'Whisper Coran IA';
+      case DetectionSource.textSearch:
+        return 'Recherche texte';
+      case DetectionSource.autoSami3a:
+        return 'Auto-Sami3a';
     }
   }
 
@@ -153,6 +202,17 @@ class RecognitionHistoryItem {
         timestamp: timestamp,
         isFavorite: isFavorite ?? this.isFavorite,
       );
+
+  Map<String, dynamic> toCompactJson() => {
+        'g': match.primaryAyah.globalNumber,
+        'ng': match.nextAyah?.globalNumber,
+        'c': match.confidence,
+        'st': match.strategy.index,
+        'src': match.source.index,
+        'q': match.matchedQuery,
+        'ts': timestamp.millisecondsSinceEpoch,
+        'fav': isFavorite,
+      };
 }
 
 class ReciterInfo {
@@ -160,18 +220,143 @@ class ReciterInfo {
   final String name;
   final String style;
   final String server;
+  final double typicalWpm; // average words per minute
+  final double typicalDynamicRange; // 0..1 expressive variance
+  final double typicalPauseRatio; // 0..1 silence/breath ratio
 
   const ReciterInfo({
     required this.key,
     required this.name,
     required this.style,
     required this.server,
+    this.typicalWpm = 72,
+    this.typicalDynamicRange = 0.5,
+    this.typicalPauseRatio = 0.25,
   });
 
   String surahAudioUrl(int surahNumber) {
     final padded = surahNumber.toString().padLeft(3, '0');
     return 'https://server$server.mp3quran.net/$key/$padded.mp3';
   }
+}
+
+class ReciterCandidate {
+  final ReciterInfo reciter;
+  final double probability; // 0..1
+  const ReciterCandidate({required this.reciter, required this.probability});
+
+  int get percent => (probability * 100).round().clamp(1, 99);
+}
+
+class ReciterPrediction {
+  final ReciterCandidate topMatch;
+  final List<ReciterCandidate> alternatives;
+  final int wordsPerMinute;
+  final String tempoLabel;
+  final String engineLabel;
+  final bool isRemoteModel;
+
+  const ReciterPrediction({
+    required this.topMatch,
+    required this.alternatives,
+    required this.wordsPerMinute,
+    required this.tempoLabel,
+    required this.engineLabel,
+    this.isRemoteModel = false,
+  });
+}
+
+class LastReadPosition {
+  final int surahNumber;
+  final String surahEnglishName;
+  final String surahArabicName;
+  final int ayahNumber;
+  final DateTime updatedAt;
+
+  const LastReadPosition({
+    required this.surahNumber,
+    required this.surahEnglishName,
+    required this.surahArabicName,
+    required this.ayahNumber,
+    required this.updatedAt,
+  });
+
+  Map<String, dynamic> toJson() => {
+        's': surahNumber,
+        'en': surahEnglishName,
+        'ar': surahArabicName,
+        'a': ayahNumber,
+        'ts': updatedAt.millisecondsSinceEpoch,
+      };
+
+  factory LastReadPosition.fromJson(Map<String, dynamic> j) => LastReadPosition(
+        surahNumber: (j['s'] as num).toInt(),
+        surahEnglishName: (j['en'] as String?) ?? '',
+        surahArabicName: (j['ar'] as String?) ?? '',
+        ayahNumber: (j['a'] as num?)?.toInt() ?? 1,
+        updatedAt: DateTime.fromMillisecondsSinceEpoch(
+          (j['ts'] as num?)?.toInt() ?? DateTime.now().millisecondsSinceEpoch,
+        ),
+      );
+}
+
+class AcademyStats {
+  final int totalAnswered;
+  final int totalCorrect;
+  final int bestStreak;
+  final Set<String> completedLessons;
+
+  const AcademyStats({
+    this.totalAnswered = 0,
+    this.totalCorrect = 0,
+    this.bestStreak = 0,
+    this.completedLessons = const {},
+  });
+
+  int get accuracyPercent =>
+      totalAnswered == 0 ? 0 : ((totalCorrect / totalAnswered) * 100).round();
+
+  AcademyStats copyWith({
+    int? totalAnswered,
+    int? totalCorrect,
+    int? bestStreak,
+    Set<String>? completedLessons,
+  }) =>
+      AcademyStats(
+        totalAnswered: totalAnswered ?? this.totalAnswered,
+        totalCorrect: totalCorrect ?? this.totalCorrect,
+        bestStreak: bestStreak ?? this.bestStreak,
+        completedLessons: completedLessons ?? this.completedLessons,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'ans': totalAnswered,
+        'cor': totalCorrect,
+        'stk': bestStreak,
+        'les': completedLessons.toList(),
+      };
+
+  factory AcademyStats.fromJson(Map<String, dynamic> j) => AcademyStats(
+        totalAnswered: (j['ans'] as num?)?.toInt() ?? 0,
+        totalCorrect: (j['cor'] as num?)?.toInt() ?? 0,
+        bestStreak: (j['stk'] as num?)?.toInt() ?? 0,
+        completedLessons:
+            ((j['les'] as List<dynamic>?) ?? const []).map((e) => '$e').toSet(),
+      );
+}
+
+class TafsirInfo {
+  final String arabicMuyassar;
+  final String frenchTranslation;
+  final String revelationNote;
+  final bool isFromCacheOrOffline;
+
+  const TafsirInfo({
+    required this.arabicMuyassar,
+    required this.frenchTranslation,
+    required this.revelationNote,
+    this.isFromCacheOrOffline = false,
+  });
 }
 
 enum WordDiffStatus { correct, close, missing }

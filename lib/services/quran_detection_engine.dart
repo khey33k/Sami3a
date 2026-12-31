@@ -20,6 +20,7 @@ import '../models/quran_models.dart';
 ///    immediately even before API download completes or offline.
 class QuranDetectionEngine {
   final List<AyahEntry> _ayahs = [];
+  final Map<int, AyahEntry> _byGlobalNumber = {};
   final Map<String, List<int>> _wordIndex = {};
   final Map<String, List<int>> _phoneticIndex = {};
   bool _isFullQuranLoaded = false;
@@ -27,6 +28,26 @@ class QuranDetectionEngine {
   bool get isFullQuranLoaded => _isFullQuranLoaded;
   int get indexedAyahCount => _ayahs.length;
   List<AyahEntry> get ayahs => List.unmodifiable(_ayahs);
+
+  AyahEntry? ayahByGlobalNumber(int globalNumber) => _byGlobalNumber[globalNumber];
+
+  /// Returns surrounding verses (previous, current, next) within the same surah.
+  List<AyahEntry> getContextWindow(AyahEntry center, {int radius = 1}) {
+    final surahAyahs = _ayahs
+        .where((a) =>
+            a.surahNumber == center.surahNumber &&
+            a.numberInSurah >= center.numberInSurah - radius &&
+            a.numberInSurah <= center.numberInSurah + radius)
+        .toList()
+      ..sort((a, b) => a.numberInSurah.compareTo(b.numberInSurah));
+    return surahAyahs;
+  }
+
+  /// Returns all indexed ayahs for a specific surah.
+  List<AyahEntry> ayahsForSurah(int surahNumber) {
+    return _ayahs.where((a) => a.surahNumber == surahNumber).toList()
+      ..sort((a, b) => a.numberInSurah.compareTo(b.numberInSurah));
+  }
 
   /// Common MSA ASR spelling -> Quranic Rasm canonicalization.
   static const Map<String, String> _quranicOrthographyMap = {
@@ -178,6 +199,61 @@ class QuranDetectionEngine {
     _clearAndIndex(_buildOfflineCoreEntries());
   }
 
+  /// Indexes the full 114-surah / 6,236-ayah offline bundle (`assets/quran_offline.json`).
+  List<SurahInfo> indexFromCompactBundle(List<dynamic> surahList) {
+    final entries = <AyahEntry>[];
+    final surahs = <SurahInfo>[];
+
+    for (final raw in surahList) {
+      final s = raw as Map<String, dynamic>;
+      final surahNum = (s['n'] as num).toInt();
+      final surahNameAr = (s['ar'] as String?) ?? '';
+      final surahNameEn = (s['en'] as String?) ?? '';
+      final surahTr = (s['tr'] as String?) ?? '';
+      final revType = (s['rv'] as String?) ?? 'Meccan';
+      final rawAyahs = s['a'] as List<dynamic>;
+
+      surahs.add(SurahInfo(
+        number: surahNum,
+        nameArabic: surahNameAr,
+        englishName: surahNameEn,
+        englishNameTranslation: surahTr,
+        revelationType: revType,
+        numberOfAyahs: rawAyahs.length,
+      ));
+
+      for (final a in rawAyahs) {
+        final row = a as List<dynamic>;
+        final globalNum = (row[0] as num).toInt();
+        final numberInSurah = (row[1] as num).toInt();
+        final rawUthmani = (row[2] as String?) ?? '';
+        var cleanedSimple = (row[3] as String?) ?? rawUthmani;
+        final french = row.length > 4 ? (row[4] as String?) : null;
+
+        if (surahNum != 1 && surahNum != 9 && numberInSurah == 1) {
+          cleanedSimple = _stripLeadingBasmalaRaw(cleanedSimple);
+        }
+
+        entries.add(_createAyahEntry(
+          globalNumber: globalNum,
+          surahNumber: surahNum,
+          surahNameArabic: surahNameAr,
+          surahEnglishName: surahNameEn,
+          revelationType: revType,
+          totalAyahsInSurah: rawAyahs.length,
+          numberInSurah: numberInSurah,
+          textUthmani: rawUthmani,
+          textSimple: cleanedSimple,
+          frenchTranslation: french,
+        ));
+      }
+    }
+
+    _clearAndIndex(entries);
+    _isFullQuranLoaded = entries.length >= 6000;
+    return surahs;
+  }
+
   /// Indexes the full Quran from AlQuran.cloud JSON payloads (`quran-simple-clean` + `quran-uthmani`).
   void indexFromAlQuranCloud({
     required List<dynamic> simpleSurahs,
@@ -240,11 +316,13 @@ class QuranDetectionEngine {
     _ayahs
       ..clear()
       ..addAll(entries);
+    _byGlobalNumber.clear();
     _wordIndex.clear();
     _phoneticIndex.clear();
 
     for (int idx = 0; idx < _ayahs.length; idx++) {
       final ayah = _ayahs[idx];
+      _byGlobalNumber[ayah.globalNumber] = ayah;
       final seenWords = <String>{};
       for (final w in ayah.normalizedWords) {
         if (w.length < 2 || !seenWords.add(w)) continue;
