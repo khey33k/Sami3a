@@ -614,8 +614,36 @@ class QuranRepository extends ChangeNotifier {
     notifyListeners();
   }
 
+  String _todayKey() {
+    final now = DateTime.now();
+    return '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+  }
+
+  AcademyStats _bumpDailyStreak(AcademyStats s, int addedXp) {
+    final today = _todayKey();
+    int nextDaily = s.dailyStreak;
+    if (s.lastActiveDay != today) {
+      final yesterday = DateTime.now().subtract(const Duration(days: 1));
+      final yKey =
+          '${yesterday.year}-${yesterday.month.toString().padLeft(2, '0')}-${yesterday.day.toString().padLeft(2, '0')}';
+      nextDaily = (s.lastActiveDay == yKey) ? (s.dailyStreak + 1) : 1;
+    }
+    return s.copyWith(
+      xp: s.xp + addedXp,
+      dailyStreak: nextDaily,
+      lastActiveDay: today,
+    );
+  }
+
+  Future<void> addAcademyXp(int amount) async {
+    _academyStats = _bumpDailyStreak(_academyStats, amount);
+    await _persistence.saveAcademyStats(_academyStats);
+    notifyListeners();
+  }
+
   Future<void> recordQuizAnswer({required bool correct, required int currentStreak}) async {
-    _academyStats = _academyStats.copyWith(
+    final xpGain = correct ? (10 + (currentStreak >= 3 ? 5 : 0)) : 2;
+    _academyStats = _bumpDailyStreak(_academyStats, xpGain).copyWith(
       totalAnswered: _academyStats.totalAnswered + 1,
       totalCorrect: _academyStats.totalCorrect + (correct ? 1 : 0),
       bestStreak: currentStreak > _academyStats.bestStreak
@@ -627,9 +655,33 @@ class QuranRepository extends ChangeNotifier {
   }
 
   Future<void> markLessonCompleted(String lessonId) async {
-    if (_academyStats.completedLessons.contains(lessonId)) return;
+    final isNew = !_academyStats.completedLessons.contains(lessonId);
     final updated = {..._academyStats.completedLessons, lessonId};
-    _academyStats = _academyStats.copyWith(completedLessons: updated);
+    _academyStats = _bumpDailyStreak(_academyStats, isNew ? 25 : 0).copyWith(
+      completedLessons: updated,
+    );
+    await _persistence.saveAcademyStats(_academyStats);
+    notifyListeners();
+  }
+
+  Future<void> toggleMasteredLetter(String letter) async {
+    final updated = {..._academyStats.masteredLetters};
+    final added = updated.add(letter);
+    if (!added) updated.remove(letter);
+    _academyStats = _bumpDailyStreak(_academyStats, added ? 8 : 0).copyWith(
+      masteredLetters: updated,
+    );
+    await _persistence.saveAcademyStats(_academyStats);
+    notifyListeners();
+  }
+
+  Future<void> toggleMemorizedAyah(int globalAyahNumber) async {
+    final updated = {..._academyStats.memorizedAyahs};
+    final added = updated.add(globalAyahNumber);
+    if (!added) updated.remove(globalAyahNumber);
+    _academyStats = _bumpDailyStreak(_academyStats, added ? 30 : 0).copyWith(
+      memorizedAyahs: updated,
+    );
     await _persistence.saveAcademyStats(_academyStats);
     notifyListeners();
   }

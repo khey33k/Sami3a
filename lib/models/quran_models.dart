@@ -449,44 +449,89 @@ class AcademyStats {
   final int totalAnswered;
   final int totalCorrect;
   final int bestStreak;
+  final int xp;
+  final int dailyStreak;
+  final String lastActiveDay; // YYYY-MM-DD
   final Set<String> completedLessons;
+  final Set<String> masteredLetters;
+  final Set<int> memorizedAyahs;
 
   const AcademyStats({
     this.totalAnswered = 0,
     this.totalCorrect = 0,
     this.bestStreak = 0,
+    this.xp = 0,
+    this.dailyStreak = 0,
+    this.lastActiveDay = '',
     this.completedLessons = const {},
+    this.masteredLetters = const {},
+    this.memorizedAyahs = const {},
   });
 
   int get accuracyPercent =>
       totalAnswered == 0 ? 0 : ((totalCorrect / totalAnswered) * 100).round();
 
+  int get level => (xp ~/ 150) + 1;
+  double get levelProgress => (xp % 150) / 150.0;
+  int get xpToNextLevel => 150 - (xp % 150);
+
+  String get rankTitleFr {
+    if (level >= 10) return 'Hafiz · الحافظ';
+    if (level >= 7) return 'Maître Tajwid · المتقن';
+    if (level >= 4) return 'Récitateur · المرتّل';
+    if (level >= 2) return 'Lecteur · القارئ';
+    return 'Débutant · المبتدئ';
+  }
+
   AcademyStats copyWith({
     int? totalAnswered,
     int? totalCorrect,
     int? bestStreak,
+    int? xp,
+    int? dailyStreak,
+    String? lastActiveDay,
     Set<String>? completedLessons,
+    Set<String>? masteredLetters,
+    Set<int>? memorizedAyahs,
   }) =>
       AcademyStats(
         totalAnswered: totalAnswered ?? this.totalAnswered,
         totalCorrect: totalCorrect ?? this.totalCorrect,
         bestStreak: bestStreak ?? this.bestStreak,
+        xp: xp ?? this.xp,
+        dailyStreak: dailyStreak ?? this.dailyStreak,
+        lastActiveDay: lastActiveDay ?? this.lastActiveDay,
         completedLessons: completedLessons ?? this.completedLessons,
+        masteredLetters: masteredLetters ?? this.masteredLetters,
+        memorizedAyahs: memorizedAyahs ?? this.memorizedAyahs,
       );
 
   Map<String, dynamic> toJson() => {
         'ans': totalAnswered,
         'cor': totalCorrect,
         'stk': bestStreak,
+        'xp': xp,
+        'dstk': dailyStreak,
+        'day': lastActiveDay,
         'les': completedLessons.toList(),
+        'let': masteredLetters.toList(),
+        'mem': memorizedAyahs.toList(),
       };
 
   factory AcademyStats.fromJson(Map<String, dynamic> j) => AcademyStats(
         totalAnswered: (j['ans'] as num?)?.toInt() ?? 0,
         totalCorrect: (j['cor'] as num?)?.toInt() ?? 0,
         bestStreak: (j['stk'] as num?)?.toInt() ?? 0,
+        xp: (j['xp'] as num?)?.toInt() ?? 0,
+        dailyStreak: (j['dstk'] as num?)?.toInt() ?? 0,
+        lastActiveDay: (j['day'] as String?) ?? '',
         completedLessons:
             ((j['les'] as List<dynamic>?) ?? const []).map((e) => '$e').toSet(),
+        masteredLetters:
+            ((j['let'] as List<dynamic>?) ?? const []).map((e) => '$e').toSet(),
+        memorizedAyahs: ((j['mem'] as List<dynamic>?) ?? const [])
+            .map((e) => (e as num).toInt())
+            .toSet(),
       );
 }
 
