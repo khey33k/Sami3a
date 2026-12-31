@@ -173,7 +173,7 @@ class _MatchResultScreenState extends State<MatchResultScreen> {
     if (!mounted) return;
     Navigator.push(
       context,
-      MaterialPageRoute(
+      AppleSheetRoute(
         builder: (_) => FullPlayerScreen(
           reciter: reciter,
           surahs: surahs,

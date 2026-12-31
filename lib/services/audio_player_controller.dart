@@ -45,8 +45,8 @@ class AudioPlayerController extends ChangeNotifier {
 
     _backend.onPositionChanged.listen((p) {
       _position = p;
+      positionNotifier.value = p;
       _updateLiveWordTracking();
-      notifyListeners();
     });
 
     _backend.onPlayingChanged.listen((playing) {
@@ -91,6 +91,12 @@ class AudioPlayerController extends ChangeNotifier {
 
   final Sami3aAudioBackend _backend = Sami3aAudioBackend();
   int _loadGeneration = 0;
+
+  /// High-frequency granular notifiers so scrubber/progress/word highlights update
+  /// without rebuilding entire screens or BackdropFilter chrome 11x/sec!
+  final ValueNotifier<Duration> positionNotifier = ValueNotifier(Duration.zero);
+  final ValueNotifier<({int ayah, int word})> activeWordNotifier =
+      ValueNotifier((ayah: 1, word: 0));
 
   ReciterInfo? _reciter;
   ReciterMoshaf? _moshaf;
@@ -199,6 +205,7 @@ class AudioPlayerController extends ChangeNotifier {
 
     final gen = ++_loadGeneration;
     _position = Duration.zero;
+    positionNotifier.value = Duration.zero;
     _duration = Duration.zero;
     _isBuffering = true;
     _lastError = null;
@@ -206,6 +213,7 @@ class AudioPlayerController extends ChangeNotifier {
     _activeAyahNumber = 1;
     _activeWordIndex = 0;
     _activeVerseProgress = 0.0;
+    activeWordNotifier.value = (ayah: 1, word: 0);
 
     // 1. Immediately populate verses from our 100% offline engine so UI is instant!
     _loadOfflineVersesSync(surah.number);
@@ -315,10 +323,16 @@ class AudioPlayerController extends ChangeNotifier {
       wordCountsPerVerse: _wordCountsPerVerse,
     );
     if (hit != null) {
-      _activeAyahNumber = hit.ayahNumber.clamp(1, _verses.length);
-      final maxW = (_verses[_activeAyahNumber - 1].words.length - 1).clamp(0, 999);
-      _activeWordIndex = hit.wordIndex.clamp(0, maxW);
+      final nextAyah = hit.ayahNumber.clamp(1, _verses.length);
+      final maxW = (_verses[nextAyah - 1].words.length - 1).clamp(0, 999);
+      final nextWord = hit.wordIndex.clamp(0, maxW);
+      _activeAyahNumber = nextAyah;
+      _activeWordIndex = nextWord;
       _activeVerseProgress = hit.verseProgress;
+      final prev = activeWordNotifier.value;
+      if (prev.ayah != nextAyah || prev.word != nextWord) {
+        activeWordNotifier.value = (ayah: nextAyah, word: nextWord);
+      }
     }
   }
 
@@ -366,8 +380,8 @@ class AudioPlayerController extends ChangeNotifier {
   Future<void> seek(Duration position) async {
     await _backend.seek(position);
     _position = position;
+    positionNotifier.value = position;
     _updateLiveWordTracking();
-    notifyListeners();
   }
 
   Future<void> seekRelative(int deltaSeconds) async {
@@ -447,7 +461,9 @@ class AudioPlayerController extends ChangeNotifier {
     _isPlaying = false;
     _isBuffering = false;
     _position = Duration.zero;
+    positionNotifier.value = Duration.zero;
     _duration = Duration.zero;
+    activeWordNotifier.value = (ayah: 1, word: 0);
     _sleepSecondsRemaining = 0;
     _stopAtEndOfSurah = false;
     notifyListeners();

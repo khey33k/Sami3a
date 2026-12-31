@@ -370,8 +370,10 @@ class _SpotlightCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return AppleTapScale(
       onTap: onTap,
+      pressedScale: 0.96,
+      haptic: true,
       child: Container(
         height: 128,
         padding: const EdgeInsets.all(16),

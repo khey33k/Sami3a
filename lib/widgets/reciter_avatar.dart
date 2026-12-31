@@ -15,8 +15,8 @@ List<Color> reciterPalette(int seed) {
   return palettes[seed.abs() % palettes.length];
 }
 
-/// Crisp, face-framed reciter portrait widget supporting:
-/// 1. Local bundled `assets/reciters/{id}.jpg` (zero CORS, instant load, offline-ready)
+/// Crisp, face-framed reciter portrait widget optimized for locked 60/120fps scrolling:
+/// 1. Local bundled `assets/reciters/{id}.jpg` decoded at exact DPR cacheWidth + gaplessPlayback
 /// 2. Optional remote `photoUrl` fallback
 /// 3. Refined Islamic geometric + Arabic calligraphy medallion when no portrait exists.
 class ReciterAvatar extends StatelessWidget {
@@ -49,6 +49,8 @@ class ReciterAvatar extends StatelessWidget {
   Widget build(BuildContext context) {
     final w = width ?? size;
     final h = height ?? size;
+    final dpr = MediaQuery.devicePixelRatioOf(context).clamp(1.0, 3.0);
+    final decodeW = (w * dpr).round().clamp(64, 440);
     final radius = circular
         ? BorderRadius.circular(w > h ? w : h)
         : (borderRadius ?? BorderRadius.circular(14));
@@ -67,15 +69,17 @@ class ReciterAvatar extends StatelessWidget {
         asset,
         width: w,
         height: h,
+        cacheWidth: decodeW,
+        gaplessPlayback: true,
         fit: BoxFit.cover,
         alignment: Alignment.topCenter,
         filterQuality: FilterQuality.medium,
         errorBuilder: (_, _, _) => url != null && url.isNotEmpty
-            ? _buildNetworkImage(url, w, h, pal)
+            ? _buildNetworkImage(url, w, h, decodeW, pal)
             : _buildFallbackArtwork(w, h, pal),
       );
     } else if (url != null && url.isNotEmpty) {
-      content = _buildNetworkImage(url, w, h, pal);
+      content = _buildNetworkImage(url, w, h, decodeW, pal);
     } else {
       content = _buildFallbackArtwork(w, h, pal);
     }
@@ -104,11 +108,13 @@ class ReciterAvatar extends StatelessWidget {
     );
   }
 
-  Widget _buildNetworkImage(String url, double w, double h, List<Color> pal) {
+  Widget _buildNetworkImage(String url, double w, double h, int decodeW, List<Color> pal) {
     return Image.network(
       url,
       width: w,
       height: h,
+      cacheWidth: decodeW,
+      gaplessPlayback: true,
       fit: BoxFit.cover,
       alignment: Alignment.topCenter,
       filterQuality: FilterQuality.medium,
@@ -127,66 +133,68 @@ class ReciterAvatar extends StatelessWidget {
         ? reciter.nameArabic.trim().split(' ').first
         : '';
 
-    return Container(
-      width: w,
-      height: h,
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: highlighted
-              ? const [Color(0xFFE5B349), Color(0xFF9C6911)]
-              : [pal[0], pal[1], pal[2]],
-        ),
-      ),
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          CustomPaint(
-            painter: IslamicStarPatternPainter(
-              color: Colors.white.withValues(alpha: 0.14),
-            ),
+    return RepaintBoundary(
+      child: Container(
+        width: w,
+        height: h,
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: highlighted
+                ? const [Color(0xFFE5B349), Color(0xFF9C6911)]
+                : [pal[0], pal[1], pal[2]],
           ),
-          Center(
-            child: compact
-                ? Text(
-                    initial,
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.w900,
-                      fontSize: (w * 0.40).clamp(13.0, 26.0),
-                    ),
-                  )
-                : Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.mosque_rounded,
-                        color: Sami3aColors.goldSoft.withValues(alpha: 0.85),
-                        size: (w * 0.24).clamp(22.0, 44.0),
+        ),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            CustomPaint(
+              painter: IslamicStarPatternPainter(
+                color: Colors.white.withValues(alpha: 0.14),
+              ),
+            ),
+            Center(
+              child: compact
+                  ? Text(
+                      initial,
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w900,
+                        fontSize: (w * 0.40).clamp(13.0, 26.0),
                       ),
-                      if (arInitial.isNotEmpty) ...[
-                        const SizedBox(height: 4),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 8),
-                          child: Text(
-                            arInitial,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            textDirection: TextDirection.rtl,
-                            style: TextStyle(
-                              fontFamily: Sami3aTypography.arabicUiFontFamily,
-                              color: Colors.white,
-                              fontWeight: FontWeight.w700,
-                              fontSize: (w * 0.16).clamp(14.0, 24.0),
+                    )
+                  : Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.mosque_rounded,
+                          color: Sami3aColors.goldSoft.withValues(alpha: 0.85),
+                          size: (w * 0.24).clamp(22.0, 44.0),
+                        ),
+                        if (arInitial.isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                            child: Text(
+                              arInitial,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              textDirection: TextDirection.rtl,
+                              style: TextStyle(
+                                fontFamily: Sami3aTypography.arabicUiFontFamily,
+                                color: Colors.white,
+                                fontWeight: FontWeight.w700,
+                                fontSize: (w * 0.16).clamp(14.0, 24.0),
+                              ),
                             ),
                           ),
-                        ),
+                        ],
                       ],
-                    ],
-                  ),
-          ),
-        ],
+                    ),
+            ),
+          ],
+        ),
       ),
     );
   }

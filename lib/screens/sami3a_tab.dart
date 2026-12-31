@@ -1338,7 +1338,8 @@ class _Sami3aTabState extends State<Sami3aTab> with TickerProviderStateMixin {
               SizedBox(
                 width: 268,
                 height: 268,
-                child: Stack(
+                child: RepaintBoundary(
+                  child: Stack(
                   alignment: Alignment.center,
                   children: [
                     if (isActive)
@@ -1471,6 +1472,7 @@ class _Sami3aTabState extends State<Sami3aTab> with TickerProviderStateMixin {
                       },
                     ),
                   ],
+                ),
                 ),
               ),
 

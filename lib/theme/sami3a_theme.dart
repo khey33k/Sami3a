@@ -1,8 +1,9 @@
 import 'dart:math';
 import 'dart:ui';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
-/// Unified Shazam-inspired + Islamic elegance design system for Sami3a.
+/// Unified Shazam-inspired + Apple iOS elegance design system for Sami3a.
 class Sami3aColors {
   static const Color bgDeep = Color(0xFF040914);
   static const Color bgNavy = Color(0xFF08142C);
@@ -30,6 +31,135 @@ class Sami3aColors {
   static const Color textSecondary = Color(0xB3FFFFFF);
   static const Color textMuted = Color(0x66FFFFFF);
   static const Color borderSubtle = Color(0x1FFFFFFF);
+}
+
+/// Global Apple-grade bouncing scroll physics across touch, trackpad, and mouse.
+class AppleScrollBehavior extends MaterialScrollBehavior {
+  const AppleScrollBehavior();
+
+  @override
+  ScrollPhysics getScrollPhysics(BuildContext context) {
+    return const BouncingScrollPhysics(
+      parent: AlwaysScrollableScrollPhysics(),
+    );
+  }
+
+  @override
+  Set<PointerDeviceKind> get dragDevices => const {
+        PointerDeviceKind.touch,
+        PointerDeviceKind.mouse,
+        PointerDeviceKind.trackpad,
+        PointerDeviceKind.stylus,
+      };
+
+  @override
+  Widget buildOverscrollIndicator(
+    BuildContext context,
+    Widget child,
+    ScrollableDetails details,
+  ) {
+    // Pure iOS rubber-band bounce without Material stretch/glow overlay
+    return child;
+  }
+}
+
+/// Apple-Music-style spring-press scale micro-interaction (instant 90ms press, silky spring release).
+class AppleTapScale extends StatefulWidget {
+  final Widget child;
+  final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
+  final double pressedScale;
+  final bool haptic;
+
+  const AppleTapScale({
+    super.key,
+    required this.child,
+    this.onTap,
+    this.onLongPress,
+    this.pressedScale = 0.968,
+    this.haptic = false,
+  });
+
+  @override
+  State<AppleTapScale> createState() => _AppleTapScaleState();
+}
+
+class _AppleTapScaleState extends State<AppleTapScale> {
+  bool _pressed = false;
+
+  void _setPressed(bool value) {
+    if (_pressed == value) return;
+    setState(() => _pressed = value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = widget.onTap != null || widget.onLongPress != null;
+    if (!enabled) return widget.child;
+
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTapDown: (_) => _setPressed(true),
+      onTapUp: (_) => _setPressed(false),
+      onTapCancel: () => _setPressed(false),
+      onTap: widget.onTap == null
+          ? null
+          : () {
+              if (widget.haptic) HapticFeedback.selectionClick();
+              widget.onTap!();
+            },
+      onLongPress: widget.onLongPress,
+      child: AnimatedScale(
+        scale: _pressed ? widget.pressedScale : 1.0,
+        duration: Duration(milliseconds: _pressed ? 85 : 220),
+        curve: _pressed ? Curves.easeOutQuad : Curves.easeOutBack,
+        child: AnimatedOpacity(
+          opacity: _pressed ? 0.92 : 1.0,
+          duration: const Duration(milliseconds: 90),
+          child: widget.child,
+        ),
+      ),
+    );
+  }
+}
+
+/// Silky Apple Music modal sheet route with fast-out-expo curve and subtle backdrop dim.
+class AppleSheetRoute<T> extends PageRouteBuilder<T> {
+  AppleSheetRoute({required WidgetBuilder builder})
+      : super(
+          opaque: false,
+          barrierColor: Colors.black.withValues(alpha: 0.45),
+          transitionDuration: const Duration(milliseconds: 380),
+          reverseTransitionDuration: const Duration(milliseconds: 300),
+          pageBuilder: (context, _, _) => builder(context),
+          transitionsBuilder: (context, animation, secondaryAnimation, child) {
+            final curved = CurvedAnimation(
+              parent: animation,
+              curve: Curves.easeOutExpo,
+              reverseCurve: Curves.easeInCubic,
+            );
+            final slide = Tween<Offset>(
+              begin: const Offset(0, 1.0),
+              end: Offset.zero,
+            ).animate(curved);
+            final radius = Tween<double>(begin: 34.0, end: 0.0).animate(curved);
+            return SlideTransition(
+              position: slide,
+              child: AnimatedBuilder(
+                animation: radius,
+                builder: (_, inner) => radius.value > 0.5
+                    ? ClipRRect(
+                        borderRadius: BorderRadius.vertical(
+                          top: Radius.circular(radius.value),
+                        ),
+                        child: inner,
+                      )
+                    : inner!,
+                child: child,
+              ),
+            );
+          },
+        );
 }
 
 /// Dedicated Quranic typography helper using bundled offline AmiriQuran (exact Uthmani diacritics)
@@ -61,6 +191,18 @@ class Sami3aTheme {
       useMaterial3: true,
       brightness: Brightness.dark,
       scaffoldBackgroundColor: Sami3aColors.bgDeep,
+      splashFactory: NoSplash.splashFactory,
+      highlightColor: Colors.white.withValues(alpha: 0.06),
+      pageTransitionsTheme: const PageTransitionsTheme(
+        builders: {
+          TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+          TargetPlatform.macOS: CupertinoPageTransitionsBuilder(),
+          TargetPlatform.android: CupertinoPageTransitionsBuilder(),
+          TargetPlatform.linux: CupertinoPageTransitionsBuilder(),
+          TargetPlatform.windows: CupertinoPageTransitionsBuilder(),
+          TargetPlatform.fuchsia: CupertinoPageTransitionsBuilder(),
+        },
+      ),
       colorScheme: ColorScheme.dark(
         primary: Sami3aColors.shazamBlue,
         secondary: Sami3aColors.gold,
@@ -77,7 +219,7 @@ class Sami3aTheme {
           color: Colors.white,
           fontSize: 18,
           fontWeight: FontWeight.w700,
-          letterSpacing: 0.6,
+          letterSpacing: 0.4,
         ),
         iconTheme: IconThemeData(color: Colors.white),
       ),
@@ -91,7 +233,12 @@ class Sami3aTheme {
   }
 }
 
-/// Frosted glass card following Shazam's sleek dark glass aesthetic.
+/// High-FPS Apple iOS Dark-Glass Card.
+///
+/// By default (`frosted: false`), renders a GPU-lightweight layered specular glass surface
+/// with zero `BackdropFilter` saveLayer overhead so 248+ item lists scroll at locked 60/120fps,
+/// paired with crisp Apple spring-press feedback (`AppleTapScale`).
+/// Pass `frosted: true` only for static floating chrome overlays.
 class GlassCard extends StatelessWidget {
   final Widget child;
   final VoidCallback? onTap;
@@ -100,6 +247,7 @@ class GlassCard extends StatelessWidget {
   final EdgeInsetsGeometry? padding;
   final EdgeInsetsGeometry? margin;
   final double borderRadius;
+  final bool frosted;
 
   const GlassCard({
     super.key,
@@ -110,54 +258,71 @@ class GlassCard extends StatelessWidget {
     this.padding,
     this.margin,
     this.borderRadius = 22,
+    this.frosted = false,
   });
 
   @override
   Widget build(BuildContext context) {
     final accent = highlightColor ?? Sami3aColors.shazamBlueBright;
-    return Container(
-      margin: margin ?? const EdgeInsets.symmetric(vertical: 6, horizontal: 16),
-      child: ClipRRect(
+
+    final surface = Container(
+      padding: padding ?? const EdgeInsets.all(18),
+      decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(borderRadius),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-          child: Material(
-            color: Colors.transparent,
-            child: InkWell(
-              onTap: onTap,
-              borderRadius: BorderRadius.circular(borderRadius),
-              splashColor: accent.withValues(alpha: 0.16),
-              highlightColor: accent.withValues(alpha: 0.08),
-              child: Container(
-                padding: padding ?? const EdgeInsets.all(18),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(borderRadius),
-                  gradient: LinearGradient(
-                    colors: isHighlighted
-                        ? [
-                            accent.withValues(alpha: 0.22),
-                            accent.withValues(alpha: 0.06),
-                          ]
-                        : [
-                            Colors.white.withValues(alpha: 0.09),
-                            Colors.white.withValues(alpha: 0.03),
-                          ],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                  ),
-                  border: Border.all(
-                    color: isHighlighted
-                        ? accent.withValues(alpha: 0.65)
-                        : Colors.white.withValues(alpha: 0.12),
-                    width: isHighlighted ? 1.5 : 1,
-                  ),
-                ),
-                child: child,
-              ),
-            ),
-          ),
+        gradient: LinearGradient(
+          colors: isHighlighted
+              ? [
+                  Color.lerp(Sami3aColors.bgCard, accent, 0.24)!.withValues(alpha: 0.94),
+                  Color.lerp(Sami3aColors.bgSurface, accent, 0.08)!.withValues(alpha: 0.90),
+                ]
+              : [
+                  const Color(0xFF15264A).withValues(alpha: frosted ? 0.72 : 0.86),
+                  const Color(0xFF0B162E).withValues(alpha: frosted ? 0.62 : 0.82),
+                ],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
         ),
+        border: Border.all(
+          color: isHighlighted
+              ? accent.withValues(alpha: 0.58)
+              : Colors.white.withValues(alpha: 0.11),
+          width: isHighlighted ? 1.35 : 0.9,
+        ),
+        boxShadow: isHighlighted
+            ? [
+                BoxShadow(
+                  color: accent.withValues(alpha: 0.14),
+                  blurRadius: 16,
+                  offset: const Offset(0, 6),
+                ),
+              ]
+            : null,
       ),
+      child: child,
+    );
+
+    Widget body = frosted
+        ? ClipRRect(
+            borderRadius: BorderRadius.circular(borderRadius),
+            child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+              child: surface,
+            ),
+          )
+        : surface;
+
+    if (onTap != null) {
+      body = AppleTapScale(
+        onTap: onTap,
+        pressedScale: 0.976,
+        haptic: true,
+        child: body,
+      );
+    }
+
+    return Padding(
+      padding: margin ?? const EdgeInsets.symmetric(vertical: 5.5, horizontal: 16),
+      child: body,
     );
   }
 }
@@ -185,7 +350,6 @@ class Sami3aEmblemPainter extends CustomPainter {
       ..strokeWidth = size.shortestSide * 0.085
       ..strokeCap = StrokeCap.round;
 
-    // Shazam-inspired twin interlocking S-wave arcs
     final shift = sin(progress * 2 * pi) * (size.shortestSide * 0.015);
     final upperRect = Rect.fromCircle(
       center: Offset(cx - r * 0.18, cy - r * 0.12 + shift),
@@ -199,12 +363,10 @@ class Sami3aEmblemPainter extends CustomPainter {
     canvas.drawArc(upperRect, pi * 0.95, pi * 1.15, false, arcPaint);
     canvas.drawArc(lowerRect, -pi * 0.05, pi * 1.15, false, arcPaint);
 
-    // Subtle acoustic wave dots / inner resonance bar
     final innerPaint = Paint()
       ..color = color.withValues(alpha: 0.92)
       ..style = PaintingStyle.fill;
 
-    // Delicate crescent accent at top center
     final crescentCenter = Offset(cx, cy - r * 1.12);
     final crescentRadius = size.shortestSide * 0.055;
     final crescentPath = Path()
@@ -271,7 +433,7 @@ class IslamicStarPatternPainter extends CustomPainter {
       oldDelegate.color != color;
 }
 
-/// Live Shazam-style audio level equalizer bars.
+/// Single-pass GPU-accelerated Apple-style live audio equalizer bars (zero AnimatedContainer churn).
 class AudioEqualizerBars extends StatelessWidget {
   final double level; // normalized 0..1
   final bool active;
@@ -290,38 +452,76 @@ class AudioEqualizerBars extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      height: 36,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: List.generate(barCount, (i) {
-          final centerDist = (i - (barCount - 1) / 2).abs() / (barCount / 2);
-          final envelope = 1.0 - (centerDist * 0.55);
-          final wave = active
-              ? (0.45 + 0.55 * sin(phase * 2 * pi + i * 0.75).abs())
-              : 0.15;
-          final amplitude = active ? (0.28 + level * 0.72) : 0.18;
-          final h = (6 + 28 * envelope * wave * amplitude).clamp(5.0, 34.0);
-          return AnimatedContainer(
-            duration: const Duration(milliseconds: 90),
-            margin: const EdgeInsets.symmetric(horizontal: 2.5),
-            width: 3.5,
-            height: h,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(4),
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [
-                  Colors.white.withValues(alpha: active ? 0.95 : 0.3),
-                  color.withValues(alpha: active ? 0.85 : 0.2),
-                ],
-              ),
-            ),
-          );
-        }),
+    final totalWidth = (barCount * 8.5).clamp(24.0, 140.0);
+    return RepaintBoundary(
+      child: CustomPaint(
+        size: Size(totalWidth, 34),
+        painter: _AudioEqualizerPainter(
+          level: level,
+          active: active,
+          phase: phase,
+          color: color,
+          barCount: barCount,
+        ),
       ),
     );
   }
+}
+
+class _AudioEqualizerPainter extends CustomPainter {
+  final double level;
+  final bool active;
+  final double phase;
+  final Color color;
+  final int barCount;
+
+  const _AudioEqualizerPainter({
+    required this.level,
+    required this.active,
+    required this.phase,
+    required this.color,
+    required this.barCount,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const barW = 3.5;
+    final step = size.width / barCount;
+    final centerY = size.height / 2;
+
+    final shader = LinearGradient(
+      begin: Alignment.topCenter,
+      end: Alignment.bottomCenter,
+      colors: [
+        Colors.white.withValues(alpha: active ? 0.96 : 0.32),
+        color.withValues(alpha: active ? 0.88 : 0.22),
+      ],
+    ).createShader(Offset.zero & size);
+
+    final paint = Paint()..shader = shader;
+
+    for (int i = 0; i < barCount; i++) {
+      final centerDist = (i - (barCount - 1) / 2).abs() / (barCount / 2);
+      final envelope = 1.0 - (centerDist * 0.55);
+      final wave = active
+          ? (0.42 + 0.58 * sin(phase * 2 * pi + i * 0.82).abs())
+          : 0.16;
+      final amplitude = active ? (0.30 + level * 0.70) : 0.18;
+      final h = (5.0 + 27.0 * envelope * wave * amplitude).clamp(4.5, size.height);
+      final cx = step * (i + 0.5);
+      final rrect = RRect.fromRectAndRadius(
+        Rect.fromCenter(center: Offset(cx, centerY), width: barW, height: h),
+        const Radius.circular(3),
+      );
+      canvas.drawRRect(rrect, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _AudioEqualizerPainter oldDelegate) =>
+      oldDelegate.phase != phase ||
+      oldDelegate.level != level ||
+      oldDelegate.active != active ||
+      oldDelegate.color != color ||
+      oldDelegate.barCount != barCount;
 }

@@ -106,7 +106,7 @@ class _AudioTabState extends State<AudioTab> {
     final idx = availableSurahs.indexWhere((s) => s.number == last.surahNumber);
     Navigator.push(
       context,
-      MaterialPageRoute(
+      AppleSheetRoute(
         builder: (_) => FullPlayerScreen(
           reciter: reciter,
           moshaf: moshaf,
@@ -381,6 +381,7 @@ class _AudioTabState extends State<AudioTab> {
                               ),
                             )
                           : ListView.builder(
+                              cacheExtent: 650,
                               padding: EdgeInsets.only(bottom: bottomPad),
                               itemCount: filtered.length +
                                   (_filter == 'all' && _query.isEmpty && featured.isNotEmpty
@@ -441,12 +442,15 @@ class _AudioTabState extends State<AudioTab> {
           height: 196,
           child: ListView.builder(
             scrollDirection: Axis.horizontal,
+            cacheExtent: 450,
             padding: const EdgeInsets.symmetric(horizontal: 14),
             itemCount: featured.length,
             itemBuilder: (ctx, i) {
               final r = featured[i];
               final pal = surahPalette(i);
-              return GestureDetector(
+              return AppleTapScale(
+                pressedScale: 0.955,
+                haptic: true,
                 onTap: () => Navigator.push(
                   ctx,
                   MaterialPageRoute(builder: (_) => AudioSurahList(reciter: r)),
@@ -981,6 +985,7 @@ class _AudioSurahListState extends State<AudioSurahList> {
                 final activeReciterId = AudioPlayerController.instance.reciter?.id;
 
                 return ListView.builder(
+                  cacheExtent: 650,
                   padding: const EdgeInsets.only(bottom: 30),
                   itemCount: filtered.length,
                   itemBuilder: (_, i) {
@@ -995,7 +1000,7 @@ class _AudioSurahListState extends State<AudioSurahList> {
                       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
                       onTap: () => Navigator.push(
                         ctx,
-                        MaterialPageRoute(
+                        AppleSheetRoute(
                           builder: (_) => FullPlayerScreen(
                             reciter: widget.reciter,
                             moshaf: _activeMoshaf,
@@ -1093,12 +1098,15 @@ class FullPlayerScreen extends StatefulWidget {
 class _FullPlayerScreenState extends State<FullPlayerScreen>
     with SingleTickerProviderStateMixin {
   final AudioPlayerController _ctrl = AudioPlayerController.instance;
+  final ScrollController _lyricsScrollCtrl = ScrollController();
   late AnimationController _waveController;
 
   late bool _showLyrics;
   bool _showFrenchUnderLyrics = true;
   bool _showRemainingTime = true;
   int _lastAutoScrolledAyah = -1;
+  double _dragDismissOffset = 0.0;
+  bool _isDraggingDismiss = false;
   final Map<int, GlobalKey> _verseKeys = {};
 
   SurahInfo get _surah =>
@@ -1114,9 +1122,11 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     _waveController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1600),
-    )..repeat();
+    );
 
     _ctrl.addListener(_onPlayerChanged);
+    _ctrl.activeWordNotifier.addListener(_onActiveWordChanged);
+    _syncWaveTicker();
     _ctrl.playQueue(
       reciter: widget.reciter,
       moshaf: widget.moshaf,
@@ -1125,29 +1135,77 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     );
   }
 
+  void _syncWaveTicker() {
+    if (_ctrl.isPlaying && !_showLyrics) {
+      if (!_waveController.isAnimating) _waveController.repeat();
+    } else if (_waveController.isAnimating) {
+      _waveController.stop();
+    }
+  }
+
   void _onPlayerChanged() {
     if (!mounted) return;
+    _syncWaveTicker();
     setState(() {});
-    if (_showLyrics && _ctrl.activeAyahNumber != _lastAutoScrolledAyah) {
-      _lastAutoScrolledAyah = _ctrl.activeAyahNumber;
-      _scrollToActiveVerse(_ctrl.activeAyahNumber);
+  }
+
+  void _onActiveWordChanged() {
+    if (!mounted || !_showLyrics) return;
+    final ayah = _ctrl.activeWordNotifier.value.ayah;
+    if (ayah != _lastAutoScrolledAyah) {
+      _lastAutoScrolledAyah = ayah;
+      _scrollToActiveVerse(ayah);
     }
   }
 
   void _scrollToActiveVerse(int ayahNumber) {
     final key = _verseKeys[ayahNumber];
-    if (key == null) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      final ctx = key.currentContext;
-      if (ctx != null && mounted) {
+      if (!mounted) return;
+      final ctx = key?.currentContext;
+      if (ctx != null) {
         Scrollable.ensureVisible(
           ctx,
-          duration: const Duration(milliseconds: 480),
+          duration: const Duration(milliseconds: 460),
           curve: Curves.easeOutCubic,
           alignment: 0.34, // Keep active verse comfortably centered like Apple Music!
         );
+        return;
+      }
+      // Virtualized offscreen jump (e.g. scrubbing deep into Surah Al-Baqara)
+      final total = _ctrl.verses.length;
+      if (total > 1 && _lyricsScrollCtrl.hasClients) {
+        final ratio = ((ayahNumber - 1) / (total - 1)).clamp(0.0, 1.0);
+        final target = ratio * _lyricsScrollCtrl.position.maxScrollExtent;
+        _lyricsScrollCtrl.animateTo(
+          target,
+          duration: const Duration(milliseconds: 420),
+          curve: Curves.easeOutCubic,
+        );
       }
     });
+  }
+
+  void _handleDismissDragUpdate(DragUpdateDetails details) {
+    final delta = details.delta.dy;
+    if (_dragDismissOffset == 0 && delta <= 0) return;
+    setState(() {
+      _isDraggingDismiss = true;
+      _dragDismissOffset = (_dragDismissOffset + delta).clamp(0.0, 420.0);
+    });
+  }
+
+  void _handleDismissDragEnd(DragEndDetails details) {
+    final velocity = details.primaryVelocity ?? 0.0;
+    if (_dragDismissOffset > 110 || velocity > 650) {
+      HapticFeedback.selectionClick();
+      Navigator.pop(context);
+    } else {
+      setState(() {
+        _isDraggingDismiss = false;
+        _dragDismissOffset = 0.0;
+      });
+    }
   }
 
   void _openSleepTimerSheet() {
@@ -1308,6 +1366,8 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
   @override
   void dispose() {
     _ctrl.removeListener(_onPlayerChanged);
+    _ctrl.activeWordNotifier.removeListener(_onActiveWordChanged);
+    _lyricsScrollCtrl.dispose();
     _waveController.dispose();
     super.dispose();
   }
@@ -1328,446 +1388,509 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
   Widget build(BuildContext context) {
     final palette = surahPalette(_surah.number);
     final maxVal = _ctrl.duration.inSeconds.toDouble();
-    final curVal = _ctrl.position.inSeconds.toDouble().clamp(0.0, maxVal > 0 ? maxVal : 1.0);
-    final remaining = _ctrl.duration > _ctrl.position
-        ? _ctrl.duration - _ctrl.position
-        : Duration.zero;
     final hasTimer = _ctrl.hasSleepTimer;
     final syncLabel = _ctrl.syncTimeline?.badgeLabel ?? 'Synchronisation…';
+    final dragProgress = (_dragDismissOffset / 320.0).clamp(0.0, 1.0);
+    final sheetScale = 1.0 - (dragProgress * 0.065);
+    final sheetRadius = dragProgress * 36.0;
 
     return Scaffold(
-      backgroundColor: palette[2],
+      backgroundColor: Colors.transparent,
       body: AnimatedContainer(
-        duration: const Duration(milliseconds: 700),
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [
-              palette[0].withValues(alpha: 0.72),
-              palette[1].withValues(alpha: 0.9),
-              palette[2],
-            ],
-            stops: const [0.0, 0.42, 1.0],
-          ),
-        ),
-        child: SafeArea(
-          child: Column(
-            children: [
-              // Apple Music Top Drag Handle
-              Padding(
-                padding: const EdgeInsets.only(top: 6, bottom: 2),
-                child: GestureDetector(
-                  onTap: () => Navigator.pop(context),
-                  child: Container(
-                    width: 40,
-                    height: 4.5,
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.35),
-                      borderRadius: BorderRadius.circular(3),
-                    ),
-                  ),
-                ),
+        duration: _isDraggingDismiss ? Duration.zero : const Duration(milliseconds: 260),
+        curve: Curves.easeOutCubic,
+        transform: Matrix4.identity()
+          ..translateByDouble(0.0, _dragDismissOffset, 0.0, 1.0)
+          ..scaleByDouble(sheetScale, sheetScale, 1.0, 1.0),
+        transformAlignment: Alignment.topCenter,
+        child: ClipRRect(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(sheetRadius)),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 650),
+            curve: Curves.easeOutCubic,
+            decoration: BoxDecoration(
+              color: palette[2],
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  Color.lerp(palette[2], palette[0], 0.72)!,
+                  Color.lerp(palette[2], palette[1], 0.90)!,
+                  palette[2],
+                ],
+                stops: const [0.0, 0.42, 1.0],
               ),
-
-              // Compact Header: Apple Music style mini cover + Surah + Reciter when in Lyrics Mode
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                child: Row(
-                  children: [
-                    IconButton(
-                      tooltip: 'Réduire en mini lecteur',
-                      icon: const Icon(Icons.keyboard_arrow_down_rounded,
-                          size: 30, color: Colors.white),
-                      onPressed: () => Navigator.pop(context),
-                    ),
-                    if (_showLyrics) ...[
-                      ReciterAvatar(
-                        reciter: _activeReciter,
-                        size: 42,
-                        borderRadius: BorderRadius.circular(11),
-                        borderColor: Colors.white.withValues(alpha: 0.28),
-                      ),
-                      const SizedBox(width: 11),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              '${_surah.englishName} · ${_surah.nameArabic}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.w800,
-                                fontSize: 15,
-                              ),
-                            ),
-                            Text(
-                              _activeReciter.name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: Colors.white.withValues(alpha: 0.72),
-                                fontSize: 12.5,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ] else
-                      Expanded(
-                        child: Column(
-                          children: [
-                            Text(
-                              _activeMoshaf.name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: Colors.white.withValues(alpha: 0.75),
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            if (hasTimer)
-                              Text(
-                                _ctrl.stopAtEndOfSurah
-                                    ? 'Arrêt fin de sourate'
-                                    : 'Sommeil : ${_fmt(Duration(seconds: _ctrl.sleepSecondsRemaining))}',
-                                style: const TextStyle(
-                                  color: Sami3aColors.gold,
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                    if (_showLyrics)
-                      IconButton(
-                        tooltip: _showFrenchUnderLyrics
-                            ? 'Masquer la traduction'
-                            : 'Afficher la traduction',
-                        icon: Icon(
-                          Icons.translate_rounded,
-                          size: 21,
-                          color: _showFrenchUnderLyrics
-                              ? Sami3aColors.goldSoft
-                              : Colors.white54,
-                        ),
-                        onPressed: () =>
-                            setState(() => _showFrenchUnderLyrics = !_showFrenchUnderLyrics),
-                      ),
-                    IconButton(
-                      tooltip: 'Minuterie de sommeil',
-                      icon: Icon(
-                        Icons.bedtime_rounded,
-                        size: 21,
-                        color: hasTimer ? Sami3aColors.gold : Colors.white70,
-                      ),
-                      onPressed: _openSleepTimerSheet,
-                    ),
-                  ],
-                ),
-              ),
-
-              // Live Sync Status Pill (shows exact word-by-word sync tier + verse counter)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 6),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(18),
-                    color: Colors.black.withValues(alpha: 0.24),
-                    border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        width: 6,
-                        height: 6,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: _ctrl.isPlaying ? Sami3aColors.emerald : Sami3aColors.gold,
-                        ),
-                      ),
-                      const SizedBox(width: 7),
-                      Text(
-                        '$syncLabel · Verset ${_ctrl.activeAyahNumber}/${_ctrl.verses.isNotEmpty ? _ctrl.verses.length : _surah.numberOfAyahs}',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-
-              // MAIN BODY: Apple Music Sing Word-by-Word Lyrics OR Artwork View
-              Expanded(
-                child: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 300),
-                  child: _showLyrics
-                      ? _buildAppleMusicWordByWordLyrics()
-                      : _buildAppleMusicArtworkView(palette),
-                ),
-              ),
-
-              // BOTTOM APPLE MUSIC TRANSPORT DECK
-              ClipRRect(
-                child: BackdropFilter(
-                  filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-                  child: Container(
-                    padding: const EdgeInsets.fromLTRB(22, 10, 22, 14),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withValues(alpha: _showLyrics ? 0.34 : 0.0),
-                      border: _showLyrics
-                          ? Border(top: BorderSide(color: Colors.white.withValues(alpha: 0.1)))
-                          : null,
-                    ),
+            ),
+            child: SafeArea(
+              child: Column(
+                children: [
+                  // Apple Music Swipe-Down Header Zone (drag handle + compact header)
+                  GestureDetector(
+                    behavior: HitTestBehavior.translucent,
+                    onVerticalDragUpdate: _handleDismissDragUpdate,
+                    onVerticalDragEnd: _handleDismissDragEnd,
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        if (!_showLyrics) ...[
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      '${_surah.number}. ${_surah.englishName}',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontSize: 22,
-                                        color: Colors.white,
-                                        fontWeight: FontWeight.w800,
-                                        letterSpacing: -0.4,
-                                      ),
-                                    ),
-                                    Text(
-                                      _activeReciter.name,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: 15,
-                                        color: Colors.white.withValues(alpha: 0.75),
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              IconButton(
-                                icon: Icon(
-                                  QuranRepository.instance.isFavoriteReciter(_activeReciter.id)
-                                      ? Icons.favorite_rounded
-                                      : Icons.favorite_border_rounded,
-                                  color: QuranRepository.instance
-                                          .isFavoriteReciter(_activeReciter.id)
-                                      ? Sami3aColors.coral
-                                      : Colors.white70,
-                                ),
-                                onPressed: () {
-                                  HapticFeedback.selectionClick();
-                                  QuranRepository.instance
-                                      .toggleFavoriteReciter(_activeReciter.id);
-                                  setState(() {});
-                                },
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 6),
-                        ],
-
-                        if (_ctrl.lastError != null)
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 4),
-                            child: Text(
-                              _ctrl.lastError!,
-                              style: const TextStyle(color: Sami3aColors.goldSoft, fontSize: 12),
-                            ),
-                          ),
-
-                        // Sleek Apple Music Scrubber
-                        SliderTheme(
-                          data: SliderTheme.of(context).copyWith(
-                            trackHeight: 5,
-                            activeTrackColor: Colors.white,
-                            inactiveTrackColor: Colors.white.withValues(alpha: 0.22),
-                            thumbColor: Colors.white,
-                            overlayColor: Colors.white.withValues(alpha: 0.16),
-                            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6.5),
-                          ),
-                          child: Slider(
-                            min: 0,
-                            max: maxVal > 0 ? maxVal : 1.0,
-                            value: curVal,
-                            onChanged: maxVal > 0
-                                ? (v) => _ctrl.seek(Duration(seconds: v.toInt()))
-                                : null,
-                          ),
-                        ),
                         Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                          padding: const EdgeInsets.only(top: 8, bottom: 2),
+                          child: GestureDetector(
+                            onTap: () => Navigator.pop(context),
+                            child: Container(
+                              width: 40,
+                              height: 4.5,
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(alpha: 0.35),
+                                borderRadius: BorderRadius.circular(3),
+                              ),
+                            ),
+                          ),
+                        ),
+
+                        // Compact Header: Apple Music style mini cover + Surah + Reciter when in Lyrics Mode
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
                           child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              Text(_fmt(_ctrl.position),
-                                  style: TextStyle(
-                                      color: Colors.white.withValues(alpha: 0.65),
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w600)),
-                              GestureDetector(
-                                onTap: () =>
-                                    setState(() => _showRemainingTime = !_showRemainingTime),
-                                child: Text(
-                                  _showRemainingTime && _ctrl.duration > Duration.zero
-                                      ? '-${_fmt(remaining)}'
-                                      : _fmt(_ctrl.duration),
-                                  style: TextStyle(
-                                      color: Colors.white.withValues(alpha: 0.65),
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w600),
+                              IconButton(
+                                tooltip: 'Réduire en mini lecteur',
+                                icon: const Icon(Icons.keyboard_arrow_down_rounded,
+                                    size: 30, color: Colors.white),
+                                onPressed: () => Navigator.pop(context),
+                              ),
+                              if (_showLyrics) ...[
+                                ReciterAvatar(
+                                  reciter: _activeReciter,
+                                  size: 42,
+                                  borderRadius: BorderRadius.circular(11),
+                                  borderColor: Colors.white.withValues(alpha: 0.28),
                                 ),
+                                const SizedBox(width: 11),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        '${_surah.englishName} · ${_surah.nameArabic}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontWeight: FontWeight.w800,
+                                          fontSize: 15,
+                                        ),
+                                      ),
+                                      Text(
+                                        _activeReciter.name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: Colors.white.withValues(alpha: 0.72),
+                                          fontSize: 12.5,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ] else
+                                Expanded(
+                                  child: Column(
+                                    children: [
+                                      Text(
+                                        _activeMoshaf.name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: Colors.white.withValues(alpha: 0.75),
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                      if (hasTimer)
+                                        Text(
+                                          _ctrl.stopAtEndOfSurah
+                                              ? 'Arrêt fin de sourate'
+                                              : 'Sommeil : ${_fmt(Duration(seconds: _ctrl.sleepSecondsRemaining))}',
+                                          style: const TextStyle(
+                                            color: Sami3aColors.gold,
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                              if (_showLyrics)
+                                IconButton(
+                                  tooltip: _showFrenchUnderLyrics
+                                      ? 'Masquer la traduction'
+                                      : 'Afficher la traduction',
+                                  icon: Icon(
+                                    Icons.translate_rounded,
+                                    size: 21,
+                                    color: _showFrenchUnderLyrics
+                                        ? Sami3aColors.goldSoft
+                                        : Colors.white54,
+                                  ),
+                                  onPressed: () => setState(
+                                      () => _showFrenchUnderLyrics = !_showFrenchUnderLyrics),
+                                ),
+                              IconButton(
+                                tooltip: 'Minuterie de sommeil',
+                                icon: Icon(
+                                  Icons.bedtime_rounded,
+                                  size: 21,
+                                  color: hasTimer ? Sami3aColors.gold : Colors.white70,
+                                ),
+                                onPressed: _openSleepTimerSheet,
                               ),
                             ],
                           ),
-                        ),
-                        const SizedBox(height: 6),
-
-                        // Primary Transport Controls
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                          children: [
-                            IconButton(
-                              icon: const Icon(Icons.skip_previous_rounded,
-                                  size: 34, color: Colors.white),
-                              onPressed: _ctrl.hasPrevious ? _ctrl.previous : null,
-                            ),
-                            IconButton(
-                              icon: const Icon(Icons.replay_10_rounded,
-                                  size: 27, color: Colors.white70),
-                              onPressed: () => _ctrl.seekRelative(-10),
-                            ),
-                            GestureDetector(
-                              onTap: () {
-                                HapticFeedback.lightImpact();
-                                _ctrl.togglePlayPause();
-                              },
-                              child: Container(
-                                width: 66,
-                                height: 66,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: Colors.white,
-                                  boxShadow: [
-                                    BoxShadow(
-                                      color: Colors.black.withValues(alpha: 0.3),
-                                      blurRadius: 18,
-                                    ),
-                                  ],
-                                ),
-                                child: _ctrl.isBuffering
-                                    ? Padding(
-                                        padding: const EdgeInsets.all(18),
-                                        child: CircularProgressIndicator(
-                                          color: palette[1],
-                                          strokeWidth: 3,
-                                        ),
-                                      )
-                                    : Icon(
-                                        _ctrl.isPlaying
-                                            ? Icons.pause_rounded
-                                            : Icons.play_arrow_rounded,
-                                        size: 38,
-                                        color: palette[2],
-                                      ),
-                              ),
-                            ),
-                            IconButton(
-                              icon: const Icon(Icons.forward_10_rounded,
-                                  size: 27, color: Colors.white70),
-                              onPressed: () => _ctrl.seekRelative(10),
-                            ),
-                            IconButton(
-                              icon: const Icon(Icons.skip_next_rounded,
-                                  size: 34, color: Colors.white),
-                              onPressed: _ctrl.hasNext ? _ctrl.next : null,
-                            ),
-                          ],
-                        ),
-
-                        const SizedBox(height: 6),
-
-                        // Signature Apple Music Bottom Utility Bar: Lyrics · Repeat · Speed · Up Next Queue
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            // Lyrics Toggle (Apple Music quote-bubble icon)
-                            IconButton(
-                              tooltip: 'Paroles mot par mot',
-                              style: IconButton.styleFrom(
-                                backgroundColor: _showLyrics
-                                    ? Colors.white.withValues(alpha: 0.22)
-                                    : Colors.transparent,
-                              ),
-                              icon: Icon(
-                                Icons.format_quote_rounded,
-                                color: _showLyrics ? Colors.white : Colors.white60,
-                              ),
-                              onPressed: () {
-                                HapticFeedback.selectionClick();
-                                setState(() {
-                                  _showLyrics = !_showLyrics;
-                                  _lastAutoScrolledAyah = -1;
-                                });
-                              },
-                            ),
-                            IconButton(
-                              tooltip: 'Répéter la sourate',
-                              icon: Icon(
-                                Icons.repeat_rounded,
-                                color: _ctrl.isLooping ? Sami3aColors.gold : Colors.white54,
-                              ),
-                              onPressed: _ctrl.toggleLoop,
-                            ),
-                            TextButton(
-                              onPressed: _ctrl.cycleSpeed,
-                              child: Text(
-                                '${_ctrl.playbackRate}x',
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.w800,
-                                  fontSize: 13.5,
-                                ),
-                              ),
-                            ),
-                            IconButton(
-                              tooltip: 'File d\'attente des sourates',
-                              icon: const Icon(Icons.queue_music_rounded,
-                                  color: Colors.white70),
-                              onPressed: _openQueueSheet,
-                            ),
-                          ],
                         ),
                       ],
                     ),
                   ),
-                ),
+
+                  // Live Sync Status Pill (isolated ValueListenableBuilder on activeWordNotifier)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: ValueListenableBuilder<({int ayah, int word})>(
+                      valueListenable: _ctrl.activeWordNotifier,
+                      builder: (_, pointer, _) => Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(18),
+                          color: Colors.black.withValues(alpha: 0.24),
+                          border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: 6,
+                              height: 6,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: _ctrl.isPlaying ? Sami3aColors.emerald : Sami3aColors.gold,
+                              ),
+                            ),
+                            const SizedBox(width: 7),
+                            Text(
+                              '$syncLabel · Verset ${pointer.ayah}/${_ctrl.verses.isNotEmpty ? _ctrl.verses.length : _surah.numberOfAyahs}',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+
+                  // MAIN BODY: Apple Music Sing Word-by-Word Lyrics OR Artwork View
+                  Expanded(
+                    child: AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 280),
+                      switchInCurve: Curves.easeOutCubic,
+                      switchOutCurve: Curves.easeInCubic,
+                      child: _showLyrics
+                          ? _buildAppleMusicWordByWordLyrics()
+                          : GestureDetector(
+                              behavior: HitTestBehavior.translucent,
+                              onVerticalDragUpdate: _handleDismissDragUpdate,
+                              onVerticalDragEnd: _handleDismissDragEnd,
+                              child: _buildAppleMusicArtworkView(palette),
+                            ),
+                    ),
+                  ),
+
+                  // BOTTOM APPLE MUSIC TRANSPORT DECK
+                  RepaintBoundary(
+                    child: ClipRRect(
+                      child: BackdropFilter(
+                        filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+                        child: Container(
+                          padding: const EdgeInsets.fromLTRB(22, 10, 22, 14),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: _showLyrics ? 0.34 : 0.0),
+                            border: _showLyrics
+                                ? Border(top: BorderSide(color: Colors.white.withValues(alpha: 0.1)))
+                                : null,
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (!_showLyrics) ...[
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            '${_surah.number}. ${_surah.englishName}',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontSize: 22,
+                                              color: Colors.white,
+                                              fontWeight: FontWeight.w800,
+                                              letterSpacing: -0.4,
+                                            ),
+                                          ),
+                                          Text(
+                                            _activeReciter.name,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 15,
+                                              color: Colors.white.withValues(alpha: 0.75),
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    IconButton(
+                                      icon: Icon(
+                                        QuranRepository.instance
+                                                .isFavoriteReciter(_activeReciter.id)
+                                            ? Icons.favorite_rounded
+                                            : Icons.favorite_border_rounded,
+                                        color: QuranRepository.instance
+                                                .isFavoriteReciter(_activeReciter.id)
+                                            ? Sami3aColors.coral
+                                            : Colors.white70,
+                                      ),
+                                      onPressed: () {
+                                        HapticFeedback.selectionClick();
+                                        QuranRepository.instance
+                                            .toggleFavoriteReciter(_activeReciter.id);
+                                        setState(() {});
+                                      },
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 6),
+                              ],
+
+                              if (_ctrl.lastError != null)
+                                Padding(
+                                  padding: const EdgeInsets.only(bottom: 4),
+                                  child: Text(
+                                    _ctrl.lastError!,
+                                    style: const TextStyle(
+                                      color: Sami3aColors.goldSoft,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                ),
+
+                              // Isolated Apple Music Scrubber (rebuilds ONLY slider + timestamps on 90ms ticks!)
+                              ValueListenableBuilder<Duration>(
+                                valueListenable: _ctrl.positionNotifier,
+                                builder: (_, pos, _) {
+                                  final curVal = pos.inSeconds
+                                      .toDouble()
+                                      .clamp(0.0, maxVal > 0 ? maxVal : 1.0);
+                                  final remaining = _ctrl.duration > pos
+                                      ? _ctrl.duration - pos
+                                      : Duration.zero;
+                                  return Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      SliderTheme(
+                                        data: SliderTheme.of(context).copyWith(
+                                          trackHeight: 5,
+                                          activeTrackColor: Colors.white,
+                                          inactiveTrackColor:
+                                              Colors.white.withValues(alpha: 0.22),
+                                          thumbColor: Colors.white,
+                                          overlayColor: Colors.white.withValues(alpha: 0.16),
+                                          thumbShape: const RoundSliderThumbShape(
+                                              enabledThumbRadius: 6.5),
+                                        ),
+                                        child: Slider(
+                                          min: 0,
+                                          max: maxVal > 0 ? maxVal : 1.0,
+                                          value: curVal,
+                                          onChanged: maxVal > 0
+                                              ? (v) => _ctrl.seek(Duration(seconds: v.toInt()))
+                                              : null,
+                                        ),
+                                      ),
+                                      Padding(
+                                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                                        child: Row(
+                                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                          children: [
+                                            Text(
+                                              _fmt(pos),
+                                              style: TextStyle(
+                                                color: Colors.white.withValues(alpha: 0.65),
+                                                fontSize: 11.5,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                            GestureDetector(
+                                              onTap: () => setState(() =>
+                                                  _showRemainingTime = !_showRemainingTime),
+                                              child: Text(
+                                                _showRemainingTime &&
+                                                        _ctrl.duration > Duration.zero
+                                                    ? '-${_fmt(remaining)}'
+                                                    : _fmt(_ctrl.duration),
+                                                style: TextStyle(
+                                                  color: Colors.white.withValues(alpha: 0.65),
+                                                  fontSize: 11.5,
+                                                  fontWeight: FontWeight.w600,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  );
+                                },
+                              ),
+                              const SizedBox(height: 6),
+
+                              // Primary Transport Controls
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                                children: [
+                                  IconButton(
+                                    icon: const Icon(Icons.skip_previous_rounded,
+                                        size: 34, color: Colors.white),
+                                    onPressed: _ctrl.hasPrevious ? _ctrl.previous : null,
+                                  ),
+                                  IconButton(
+                                    icon: const Icon(Icons.replay_10_rounded,
+                                        size: 27, color: Colors.white70),
+                                    onPressed: () => _ctrl.seekRelative(-10),
+                                  ),
+                                  AppleTapScale(
+                                    pressedScale: 0.90,
+                                    onTap: () {
+                                      HapticFeedback.lightImpact();
+                                      _ctrl.togglePlayPause();
+                                    },
+                                    child: Container(
+                                      width: 66,
+                                      height: 66,
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        color: Colors.white,
+                                        boxShadow: [
+                                          BoxShadow(
+                                            color: Colors.black.withValues(alpha: 0.3),
+                                            blurRadius: 18,
+                                          ),
+                                        ],
+                                      ),
+                                      child: _ctrl.isBuffering
+                                          ? Padding(
+                                              padding: const EdgeInsets.all(18),
+                                              child: CircularProgressIndicator(
+                                                color: palette[1],
+                                                strokeWidth: 3,
+                                              ),
+                                            )
+                                          : Icon(
+                                              _ctrl.isPlaying
+                                                  ? Icons.pause_rounded
+                                                  : Icons.play_arrow_rounded,
+                                              size: 38,
+                                              color: palette[2],
+                                            ),
+                                    ),
+                                  ),
+                                  IconButton(
+                                    icon: const Icon(Icons.forward_10_rounded,
+                                        size: 27, color: Colors.white70),
+                                    onPressed: () => _ctrl.seekRelative(10),
+                                  ),
+                                  IconButton(
+                                    icon: const Icon(Icons.skip_next_rounded,
+                                        size: 34, color: Colors.white),
+                                    onPressed: _ctrl.hasNext ? _ctrl.next : null,
+                                  ),
+                                ],
+                              ),
+
+                              const SizedBox(height: 6),
+
+                              // Signature Apple Music Bottom Utility Bar: Lyrics · Repeat · Speed · Up Next Queue
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  IconButton(
+                                    tooltip: 'Paroles mot par mot',
+                                    style: IconButton.styleFrom(
+                                      backgroundColor: _showLyrics
+                                          ? Colors.white.withValues(alpha: 0.22)
+                                          : Colors.transparent,
+                                    ),
+                                    icon: Icon(
+                                      Icons.format_quote_rounded,
+                                      color: _showLyrics ? Colors.white : Colors.white60,
+                                    ),
+                                    onPressed: () {
+                                      HapticFeedback.selectionClick();
+                                      setState(() {
+                                        _showLyrics = !_showLyrics;
+                                        _lastAutoScrolledAyah = -1;
+                                      });
+                                      _syncWaveTicker();
+                                    },
+                                  ),
+                                  IconButton(
+                                    tooltip: 'Répéter la sourate',
+                                    icon: Icon(
+                                      Icons.repeat_rounded,
+                                      color:
+                                          _ctrl.isLooping ? Sami3aColors.gold : Colors.white54,
+                                    ),
+                                    onPressed: _ctrl.toggleLoop,
+                                  ),
+                                  TextButton(
+                                    onPressed: _ctrl.cycleSpeed,
+                                    child: Text(
+                                      '${_ctrl.playbackRate}x',
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontWeight: FontWeight.w800,
+                                        fontSize: 13.5,
+                                      ),
+                                    ),
+                                  ),
+                                  IconButton(
+                                    tooltip: 'File d\'attente des sourates',
+                                    icon: const Icon(Icons.queue_music_rounded,
+                                        color: Colors.white70),
+                                    onPressed: _openQueueSheet,
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
       ),
     );
   }
 
-  /// Apple Music Sing — Live Auto-Scrolling Word-by-Word Synchronized Lyrics View!
+  /// Apple Music Sing — Virtualized 120fps Auto-Scrolling Word-by-Word Lyrics View!
   Widget _buildAppleMusicWordByWordLyrics() {
     final verses = _ctrl.verses;
     if (verses.isEmpty) {
@@ -1775,9 +1898,6 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
         child: CircularProgressIndicator(color: Colors.white70),
       );
     }
-
-    final activeAyah = _ctrl.activeAyahNumber;
-    final activeWord = _ctrl.activeWordIndex;
 
     return ShaderMask(
       shaderCallback: (bounds) => const LinearGradient(
@@ -1792,142 +1912,150 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
         stops: [0.0, 0.08, 0.90, 1.0],
       ).createShader(bounds),
       blendMode: BlendMode.dstIn,
-      child: SingleChildScrollView(
-        key: const ValueKey('apple_music_lyrics'),
-        padding: const EdgeInsets.fromLTRB(20, 26, 20, 48),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: List.generate(verses.length, (i) {
-            final v = verses[i];
-            final key = _verseKeys.putIfAbsent(v.ayahNumber, () => GlobalKey());
-            final isCurrent = v.ayahNumber == activeAyah;
-            final isPast = v.ayahNumber < activeAyah;
+      child: ValueListenableBuilder<({int ayah, int word})>(
+        valueListenable: _ctrl.activeWordNotifier,
+        builder: (_, pointer, _) {
+          final activeAyah = pointer.ayah;
+          final activeWord = pointer.word;
 
-            return GestureDetector(
-              key: key,
-              onTap: () {
-                HapticFeedback.selectionClick();
-                _ctrl.seekToVerse(v.ayahNumber);
-              },
-              child: AnimatedOpacity(
-                duration: const Duration(milliseconds: 300),
-                opacity: isCurrent ? 1.0 : (isPast ? 0.36 : 0.42),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 280),
-                  margin: const EdgeInsets.symmetric(vertical: 8),
-                  padding: EdgeInsets.symmetric(
-                    horizontal: isCurrent ? 16 : 10,
-                    vertical: isCurrent ? 16 : 10,
-                  ),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(22),
-                    color: isCurrent
-                        ? Colors.white.withValues(alpha: 0.11)
-                        : Colors.transparent,
-                    border: isCurrent
-                        ? Border.all(color: Colors.white.withValues(alpha: 0.22))
-                        : null,
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      // Word-by-word RTL wrap so EVERY SINGLE WORD can glow & be tapped to seek!
-                      Directionality(
-                        textDirection: TextDirection.rtl,
-                        child: Wrap(
-                          alignment: WrapAlignment.start,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          spacing: 6,
-                          runSpacing: 6,
-                          children: [
-                            ...List.generate(v.words.length, (wi) {
-                              final isActiveWord = isCurrent && wi == activeWord;
-                              final isSpokenWord = isCurrent && wi < activeWord;
-                              return GestureDetector(
-                                onTap: () {
-                                  HapticFeedback.selectionClick();
-                                  _ctrl.seekToVerse(v.ayahNumber, wordIndex: wi);
-                                },
-                                child: AnimatedContainer(
-                                  duration: const Duration(milliseconds: 140),
-                                  padding: EdgeInsets.symmetric(
-                                    horizontal: isActiveWord ? 7 : 2,
-                                    vertical: 1,
-                                  ),
-                                  decoration: isActiveWord
-                                      ? BoxDecoration(
-                                          borderRadius: BorderRadius.circular(10),
-                                          color: Sami3aColors.gold.withValues(alpha: 0.24),
-                                          boxShadow: [
-                                            BoxShadow(
-                                              color: Sami3aColors.gold.withValues(alpha: 0.35),
-                                              blurRadius: 12,
-                                            ),
-                                          ],
-                                        )
-                                      : null,
-                                  child: Text(
-                                    v.words[wi],
-                                    style: Sami3aTypography.quran(
-                                      fontSize: isCurrent ? 31 : 25,
-                                      fontWeight:
-                                          isActiveWord ? FontWeight.w700 : FontWeight.w400,
-                                      height: 1.85,
-                                      color: isActiveWord
-                                          ? Sami3aColors.goldSoft
-                                          : (isSpokenWord
-                                              ? Colors.white
-                                              : (isCurrent
-                                                  ? Colors.white.withValues(alpha: 0.52)
-                                                  : Colors.white)),
+          return ListView.builder(
+            key: const ValueKey('apple_music_lyrics'),
+            controller: _lyricsScrollCtrl,
+            cacheExtent: 1200,
+            padding: const EdgeInsets.fromLTRB(20, 26, 20, 48),
+            itemCount: verses.length,
+            itemBuilder: (_, i) {
+              final v = verses[i];
+              final key = _verseKeys.putIfAbsent(v.ayahNumber, () => GlobalKey());
+              final isCurrent = v.ayahNumber == activeAyah;
+              final isPast = v.ayahNumber < activeAyah;
+
+              return RepaintBoundary(
+                key: key,
+                child: GestureDetector(
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    _ctrl.seekToVerse(v.ayahNumber);
+                  },
+                  child: AnimatedOpacity(
+                    duration: const Duration(milliseconds: 280),
+                    curve: Curves.easeOutCubic,
+                    opacity: isCurrent ? 1.0 : (isPast ? 0.36 : 0.42),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 260),
+                      curve: Curves.easeOutCubic,
+                      margin: const EdgeInsets.symmetric(vertical: 8),
+                      padding: EdgeInsets.symmetric(
+                        horizontal: isCurrent ? 16 : 10,
+                        vertical: isCurrent ? 16 : 10,
+                      ),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(22),
+                        color: isCurrent
+                            ? Colors.white.withValues(alpha: 0.11)
+                            : Colors.transparent,
+                        border: isCurrent
+                            ? Border.all(color: Colors.white.withValues(alpha: 0.22))
+                            : null,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Directionality(
+                            textDirection: TextDirection.rtl,
+                            child: Wrap(
+                              alignment: WrapAlignment.start,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: [
+                                ...List.generate(v.words.length, (wi) {
+                                  final isActiveWord = isCurrent && wi == activeWord;
+                                  final isSpokenWord = isCurrent && wi < activeWord;
+                                  return GestureDetector(
+                                    onTap: () {
+                                      HapticFeedback.selectionClick();
+                                      _ctrl.seekToVerse(v.ayahNumber, wordIndex: wi);
+                                    },
+                                    child: Container(
+                                      padding: EdgeInsets.symmetric(
+                                        horizontal: isActiveWord ? 7 : 2,
+                                        vertical: 1,
+                                      ),
+                                      decoration: isActiveWord
+                                          ? BoxDecoration(
+                                              borderRadius: BorderRadius.circular(10),
+                                              color: Sami3aColors.gold.withValues(alpha: 0.24),
+                                              boxShadow: [
+                                                BoxShadow(
+                                                  color:
+                                                      Sami3aColors.gold.withValues(alpha: 0.35),
+                                                  blurRadius: 12,
+                                                ),
+                                              ],
+                                            )
+                                          : null,
+                                      child: Text(
+                                        v.words[wi],
+                                        style: Sami3aTypography.quran(
+                                          fontSize: isCurrent ? 31 : 25,
+                                          fontWeight: isActiveWord
+                                              ? FontWeight.w700
+                                              : FontWeight.w400,
+                                          height: 1.85,
+                                          color: isActiveWord
+                                              ? Sami3aColors.goldSoft
+                                              : (isSpokenWord
+                                                  ? Colors.white
+                                                  : (isCurrent
+                                                      ? Colors.white.withValues(alpha: 0.52)
+                                                      : Colors.white)),
+                                        ),
+                                      ),
                                     ),
+                                  );
+                                }),
+                                Text(
+                                  '﴿${_toArabicIndicDigits(v.ayahNumber)}﴾',
+                                  style: TextStyle(
+                                    fontFamily: Sami3aTypography.arabicUiFontFamily,
+                                    fontSize: isCurrent ? 21 : 18,
+                                    color: Sami3aColors.gold,
+                                    fontWeight: FontWeight.w700,
                                   ),
                                 ),
-                              );
-                            }),
-                            // Ornate Arabic-Indic verse medallion
+                              ],
+                            ),
+                          ),
+                          if (_showFrenchUnderLyrics && v.french.isNotEmpty) ...[
+                            const SizedBox(height: 8),
                             Text(
-                              '﴿${_toArabicIndicDigits(v.ayahNumber)}﴾',
+                              v.french,
                               style: TextStyle(
-                                fontFamily: Sami3aTypography.arabicUiFontFamily,
-                                fontSize: isCurrent ? 21 : 18,
-                                color: Sami3aColors.gold,
-                                fontWeight: FontWeight.w700,
+                                color: isCurrent
+                                    ? Colors.white.withValues(alpha: 0.86)
+                                    : Colors.white.withValues(alpha: 0.65),
+                                fontSize: isCurrent ? 14.5 : 13,
+                                height: 1.45,
+                                fontWeight: isCurrent ? FontWeight.w500 : FontWeight.w400,
                               ),
                             ),
                           ],
-                        ),
+                        ],
                       ),
-                      if (_showFrenchUnderLyrics && v.french.isNotEmpty) ...[
-                        const SizedBox(height: 8),
-                        Text(
-                          v.french,
-                          style: TextStyle(
-                            color: isCurrent
-                                ? Colors.white.withValues(alpha: 0.86)
-                                : Colors.white.withValues(alpha: 0.65),
-                            fontSize: isCurrent ? 14.5 : 13,
-                            height: 1.45,
-                            fontWeight: isCurrent ? FontWeight.w500 : FontWeight.w400,
-                          ),
-                        ),
-                      ],
-                    ],
+                    ),
                   ),
                 ),
-              ),
-            );
-          }),
-        ),
+              );
+            },
+          );
+        },
       ),
     );
   }
 
   /// Apple Music Cover Artwork Mode (spring scales up when playing + live verse preview strip).
   Widget _buildAppleMusicArtworkView(List<Color> palette) {
-    final verse = _ctrl.currentVerseData;
-    final activeWord = _ctrl.activeWordIndex;
-
     return Column(
       key: const ValueKey('apple_music_artwork'),
       mainAxisAlignment: MainAxisAlignment.center,
@@ -2010,51 +2138,64 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
             ),
           ),
         ),
-        // Live mini verse preview right under artwork (tap to open full Lyrics!)
-        if (verse != null) ...[
-          const SizedBox(height: 22),
-          GestureDetector(
-            onTap: () => setState(() {
-              _showLyrics = true;
-              _lastAutoScrolledAyah = -1;
-            }),
-            child: Container(
-              margin: const EdgeInsets.symmetric(horizontal: 24),
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(18),
-                color: Colors.white.withValues(alpha: 0.09),
-                border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
-              ),
-              child: Directionality(
-                textDirection: TextDirection.rtl,
-                child: RichText(
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                  text: TextSpan(
-                    children: List.generate(verse.words.length, (wi) {
-                      final isCur = wi == activeWord;
-                      return TextSpan(
-                        text: '${verse.words[wi]} ',
-                        style: Sami3aTypography.quran(
-                          fontSize: 20,
-                          color: isCur
-                              ? Sami3aColors.goldSoft
-                              : (wi < activeWord
-                                  ? Colors.white
-                                  : Colors.white.withValues(alpha: 0.5)),
-                          fontWeight: isCur ? FontWeight.w700 : FontWeight.w400,
-                          height: 1.65,
-                        ),
-                      );
-                    }),
+        // Live mini verse preview right under artwork (isolated ValueListenableBuilder!)
+        ValueListenableBuilder<({int ayah, int word})>(
+          valueListenable: _ctrl.activeWordNotifier,
+          builder: (_, pointer, _) {
+            final verse = _ctrl.currentVerseData;
+            if (verse == null) return const SizedBox.shrink();
+            final activeWord = pointer.word;
+            return Padding(
+              padding: const EdgeInsets.only(top: 22),
+              child: AppleTapScale(
+                pressedScale: 0.97,
+                haptic: true,
+                onTap: () {
+                  setState(() {
+                    _showLyrics = true;
+                    _lastAutoScrolledAyah = -1;
+                  });
+                  _syncWaveTicker();
+                },
+                child: Container(
+                  margin: const EdgeInsets.symmetric(horizontal: 24),
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(18),
+                    color: Colors.white.withValues(alpha: 0.09),
+                    border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+                  ),
+                  child: Directionality(
+                    textDirection: TextDirection.rtl,
+                    child: RichText(
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      text: TextSpan(
+                        children: List.generate(verse.words.length, (wi) {
+                          final isCur = wi == activeWord;
+                          return TextSpan(
+                            text: '${verse.words[wi]} ',
+                            style: Sami3aTypography.quran(
+                              fontSize: 20,
+                              color: isCur
+                                  ? Sami3aColors.goldSoft
+                                  : (wi < activeWord
+                                      ? Colors.white
+                                      : Colors.white.withValues(alpha: 0.5)),
+                              fontWeight: isCur ? FontWeight.w700 : FontWeight.w400,
+                              height: 1.65,
+                            ),
+                          );
+                        }),
+                      ),
+                    ),
                   ),
                 ),
               ),
-            ),
-          ),
-        ],
+            );
+          },
+        ),
       ],
     );
   }

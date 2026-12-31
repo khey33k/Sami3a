@@ -381,6 +381,7 @@ class _ReadTabState extends State<ReadTab> {
                                   ),
                                 )
                               : ListView.builder(
+                                  cacheExtent: 650,
                                   padding: const EdgeInsets.only(top: 6, bottom: 105),
                                   itemCount: filtered.length,
                                   itemBuilder: (ctx, i) {
@@ -1358,6 +1359,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
   ) {
     return ListView.builder(
       controller: _scrollController,
+      cacheExtent: 700,
       padding: const EdgeInsets.only(bottom: 30),
       itemCount: verses.length + 2,
       itemBuilder: (_, rawIndex) {
