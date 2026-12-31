@@ -24,21 +24,19 @@ class _AudioTabState extends State<AudioTab> {
   String _query = '';
   String _filter = 'all'; // all, favorites, complete, hafs, warsh, mujawwad
 
-  static const List<String> _featuredPatterns = [
-    'alafasy',
-    'al-afasy',
-    'afasy',
-    'sudais',
-    'muaiqly',
-    'dosari',
-    'husary',
-    'minshawi',
-    'basit',
-    'sobhi',
-    'qazabri',
-    'ghamdi',
-    'shuraim',
-    'qatami',
+  static const List<int> _featuredReciterIds = [
+    123, // Mishary Al Afasi
+    54,  // Abderrahmane Soudais
+    102, // Maher Al Meaqli
+    92,  // Yasser Al Doussari
+    118, // Mahmoud Khalil Al-Hussary
+    112, // Mohamed Seddik El Manchaoui
+    51,  // Abdelbassit Abdelsamad
+    253, // Islâm Subhî
+    80,  // Omar Al Kazabri (Warsh)
+    30,  // Saad El Ghamidi
+    31,  // Saoud Al Cherim
+    86,  // Naser Al Qattami
   ];
 
   @override
@@ -66,22 +64,18 @@ class _AudioTabState extends State<AudioTab> {
   }
 
   List<ReciterInfo> _extractFeatured(List<ReciterInfo> all) {
-    final picked = <ReciterInfo>[];
-    final seenIds = <int>{};
-    for (final pattern in _featuredPatterns) {
-      for (final r in all) {
-        if (seenIds.contains(r.id)) continue;
-        final lower = r.name.toLowerCase();
-        if (lower.contains(pattern)) {
-          picked.add(r);
-          seenIds.add(r.id);
-          break;
-        }
-      }
-      if (picked.length >= 10) break;
-    }
-    return picked;
+    final byId = {for (final r in all) r.id: r};
+    return _featuredReciterIds.map((id) => byId[id]).whereType<ReciterInfo>().toList();
   }
+
+  static String _foldLatin(String s) => s
+      .toLowerCase()
+      .replaceAll(RegExp(r'[àáâä]'), 'a')
+      .replaceAll(RegExp(r'[èéêë]'), 'e')
+      .replaceAll(RegExp(r'[ìíîï]'), 'i')
+      .replaceAll(RegExp(r'[òóôö]'), 'o')
+      .replaceAll(RegExp(r'[ùúûü]'), 'u')
+      .replaceAll('ç', 'c');
 
   Future<void> _resumeLastListened(List<ReciterInfo> all) async {
     final last = _repo.lastListened;
@@ -128,10 +122,10 @@ class _AudioTabState extends State<AudioTab> {
               if (_filter == 'mujawwad' && !r.hasMujawwad) return false;
 
               if (_query.isEmpty) return true;
-              final q = _query;
-              return r.name.toLowerCase().contains(q) ||
-                  r.nameArabic.contains(q) ||
-                  r.moshafs.any((m) => m.name.toLowerCase().contains(q));
+              final q = _foldLatin(_query);
+              return _foldLatin(r.name).contains(q) ||
+                  r.nameArabic.contains(_query) ||
+                  r.moshafs.any((m) => _foldLatin(m.name).contains(q));
             }).toList();
 
             // Pin favorite reciters at the top when browsing all
