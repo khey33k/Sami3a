@@ -88,7 +88,7 @@ class _MiniPlayerBarState extends State<MiniPlayerBar>
           return const SizedBox.shrink();
         }
 
-        final totalVerses = _ctrl.verses.length;
+        final totalVerses = _ctrl.totalVerseCount;
 
         return RepaintBoundary(
           child: Padding(
@@ -147,7 +147,9 @@ class _MiniPlayerBarState extends State<MiniPlayerBar>
                                       color: Sami3aColors.gold.withValues(alpha: 0.18),
                                     ),
                                     child: Text(
-                                      'v.${verse.ayahNumber}${totalVerses > 0 ? '/$totalVerses' : ''}',
+                                      verse.isBasmala
+                                          ? 'Basmala'
+                                          : 'v.${verse.ayahNumber}${totalVerses > 0 ? '/$totalVerses' : ''}',
                                       style: const TextStyle(
                                         color: Sami3aColors.goldSoft,
                                         fontSize: 10,

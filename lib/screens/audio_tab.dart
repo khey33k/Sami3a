@@ -1175,7 +1175,10 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
       // Virtualized offscreen jump (e.g. scrubbing deep into Surah Al-Baqara)
       final total = _ctrl.verses.length;
       if (total > 1 && _lyricsScrollCtrl.hasClients) {
-        final ratio = ((ayahNumber - 1) / (total - 1)).clamp(0.0, 1.0);
+        final idx = ayahNumber == 0
+            ? 0
+            : (ayahNumber - 1 + (_ctrl.hasBasmalaItem ? 1 : 0));
+        final ratio = (idx / (total - 1)).clamp(0.0, 1.0);
         final target = ratio * _lyricsScrollCtrl.position.maxScrollExtent;
         _lyricsScrollCtrl.animateTo(
           target,
@@ -1206,6 +1209,157 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
         _dragDismissOffset = 0.0;
       });
     }
+  }
+
+  void _openSyncOffsetSheet() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Sami3aColors.bgNavy,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+      ),
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            final ms = _ctrl.userSyncOffsetMs;
+            final label = ms == 0
+                ? '0 ms (Auto)'
+                : '${ms > 0 ? '+' : ''}${(ms / 1000).toStringAsFixed(2)} s';
+
+            void setOffset(int next) {
+              HapticFeedback.selectionClick();
+              _ctrl.setUserSyncOffsetMs(next);
+              setModalState(() {});
+            }
+
+            return SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 16, 20, 22),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 40,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: Colors.white24,
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Row(
+                      children: [
+                        const Expanded(
+                          child: Text(
+                            'Ajustement de synchronisation',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 17.5,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(12),
+                            color: Sami3aColors.shazamBlue.withValues(alpha: 0.22),
+                          ),
+                          child: Text(
+                            label,
+                            style: const TextStyle(
+                              color: Sami3aColors.shazamCyan,
+                              fontWeight: FontWeight.w800,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    const Text(
+                      'Recalez les paroles en direct si vos écouteurs Bluetooth (AirPods) ou un enregistrement présentent un léger décalage.',
+                      style: TextStyle(color: Sami3aColors.textMuted, fontSize: 12.5, height: 1.4),
+                    ),
+                    const SizedBox(height: 16),
+                    Wrap(
+                      alignment: WrapAlignment.center,
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        OutlinedButton(
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                            minimumSize: Size.zero,
+                          ),
+                          onPressed: () => setOffset(ms - 250),
+                          child: const Text('-0.25 s'),
+                        ),
+                        OutlinedButton(
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                            minimumSize: Size.zero,
+                          ),
+                          onPressed: () => setOffset(ms - 100),
+                          child: const Text('-0.1 s'),
+                        ),
+                        ElevatedButton(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: Sami3aColors.shazamBlue,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                            minimumSize: Size.zero,
+                          ),
+                          onPressed: () => setOffset(0),
+                          child: const Text('Auto'),
+                        ),
+                        OutlinedButton(
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                            minimumSize: Size.zero,
+                          ),
+                          onPressed: () => setOffset(ms + 100),
+                          child: const Text('+0.1 s'),
+                        ),
+                        OutlinedButton(
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                            minimumSize: Size.zero,
+                          ),
+                          onPressed: () => setOffset(ms + 250),
+                          child: const Text('+0.25 s'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Slider(
+                      min: -1500,
+                      max: 1500,
+                      divisions: 30,
+                      value: ms.clamp(-1500, 1500).toDouble(),
+                      activeColor: Sami3aColors.shazamCyan,
+                      onChanged: (v) => setOffset(v.round()),
+                    ),
+                    const Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text('Paroles plus tard (-1.5s)',
+                            style: TextStyle(color: Colors.white54, fontSize: 11)),
+                        Text('Paroles plus tôt (+1.5s)',
+                            style: TextStyle(color: Colors.white54, fontSize: 11)),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
   }
 
   void _openSleepTimerSheet() {
@@ -1551,41 +1705,69 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
                     ),
                   ),
 
-                  // Live Sync Status Pill (isolated ValueListenableBuilder on activeWordNotifier)
+                  // Live Sync Status Pill (tappable to fine-tune sync offset for Bluetooth / AirPods!)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 6),
                     child: ValueListenableBuilder<({int ayah, int word})>(
                       valueListenable: _ctrl.activeWordNotifier,
-                      builder: (_, pointer, _) => Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(18),
-                          color: Colors.black.withValues(alpha: 0.24),
-                          border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Container(
-                              width: 6,
-                              height: 6,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: _ctrl.isPlaying ? Sami3aColors.emerald : Sami3aColors.gold,
+                      builder: (_, pointer, _) {
+                        final totalV = _ctrl.totalVerseCount > 0
+                            ? _ctrl.totalVerseCount
+                            : _surah.numberOfAyahs;
+                        final verseLabel = pointer.ayah == 0
+                            ? 'Basmala'
+                            : 'Verset ${pointer.ayah}/$totalV';
+                        final offsetTag = _ctrl.userSyncOffsetMs == 0
+                            ? ''
+                            : ' · ${_ctrl.userSyncOffsetMs > 0 ? '+' : ''}${(_ctrl.userSyncOffsetMs / 1000).toStringAsFixed(1)}s';
+
+                        return AppleTapScale(
+                          pressedScale: 0.96,
+                          haptic: true,
+                          onTap: _openSyncOffsetSheet,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(18),
+                              color: Colors.black.withValues(alpha: 0.28),
+                              border: Border.all(
+                                color: _ctrl.userSyncOffsetMs != 0
+                                    ? Sami3aColors.shazamCyan.withValues(alpha: 0.5)
+                                    : Colors.white.withValues(alpha: 0.16),
                               ),
                             ),
-                            const SizedBox(width: 7),
-                            Text(
-                              '$syncLabel · Verset ${pointer.ayah}/${_ctrl.verses.isNotEmpty ? _ctrl.verses.length : _surah.numberOfAyahs}',
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                              ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Container(
+                                  width: 6,
+                                  height: 6,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color:
+                                        _ctrl.isPlaying ? Sami3aColors.emerald : Sami3aColors.gold,
+                                  ),
+                                ),
+                                const SizedBox(width: 7),
+                                Text(
+                                  '$syncLabel · $verseLabel$offsetTag',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Icon(
+                                  Icons.tune_rounded,
+                                  size: 13,
+                                  color: Colors.white.withValues(alpha: 0.65),
+                                ),
+                              ],
                             ),
-                          ],
-                        ),
-                      ),
+                          ),
+                        );
+                      },
                     ),
                   ),
 
@@ -1964,7 +2146,7 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
                           Directionality(
                             textDirection: TextDirection.rtl,
                             child: Wrap(
-                              alignment: WrapAlignment.start,
+                              alignment: v.isBasmala ? WrapAlignment.center : WrapAlignment.start,
                               crossAxisAlignment: WrapCrossAlignment.center,
                               spacing: 6,
                               runSpacing: 6,
@@ -1998,7 +2180,9 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
                                       child: Text(
                                         v.words[wi],
                                         style: Sami3aTypography.quran(
-                                          fontSize: isCurrent ? 31 : 25,
+                                          fontSize: isCurrent
+                                              ? (v.isBasmala ? 28 : 31)
+                                              : (v.isBasmala ? 24 : 25),
                                           fontWeight: isActiveWord
                                               ? FontWeight.w700
                                               : FontWeight.w400,
@@ -2015,15 +2199,16 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
                                     ),
                                   );
                                 }),
-                                Text(
-                                  '﴿${_toArabicIndicDigits(v.ayahNumber)}﴾',
-                                  style: TextStyle(
-                                    fontFamily: Sami3aTypography.arabicUiFontFamily,
-                                    fontSize: isCurrent ? 21 : 18,
-                                    color: Sami3aColors.gold,
-                                    fontWeight: FontWeight.w700,
+                                if (!v.isBasmala)
+                                  Text(
+                                    '﴿${_toArabicIndicDigits(v.ayahNumber)}﴾',
+                                    style: TextStyle(
+                                      fontFamily: Sami3aTypography.arabicUiFontFamily,
+                                      fontSize: isCurrent ? 21 : 18,
+                                      color: Sami3aColors.gold,
+                                      fontWeight: FontWeight.w700,
+                                    ),
                                   ),
-                                ),
                               ],
                             ),
                           ),

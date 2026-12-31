@@ -73,8 +73,9 @@ class _WebBackgroundAudioBackend implements Sami3aAudioBackend {
       _errCtrl.add('Impossible de lire ce flux audio.');
     });
 
-    // High-frequency 90ms ticker for silky-smooth word-by-word karaoke highlighting
-    _syncTimer = Timer.periodic(const Duration(milliseconds: 90), (_) {
+    // High-frequency 50ms (20Hz) ticker for razor-sharp word-by-word highlighting
+    // (zero wasted rebuilds thanks to isolated positionNotifier & activeWordNotifier!)
+    _syncTimer = Timer.periodic(const Duration(milliseconds: 50), (_) {
       if (!_audio.paused && !_audio.ended) {
         _emitPosition();
       }
