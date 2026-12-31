@@ -52,6 +52,7 @@ class AudioPlayerController extends ChangeNotifier {
       _position = p;
       positionNotifier.value = p;
       _updateLiveWordTracking();
+      _checkAbLoopBoundary();
     });
 
     _backend.onPlayingChanged.listen((playing) {
@@ -144,6 +145,19 @@ class AudioPlayerController extends ChangeNotifier {
   int _sleepSecondsRemaining = 0;
   bool _stopAtEndOfSurah = false;
 
+  // Feature #1A: A↔B Verse Loop Memorization Engine
+  int? _loopStartAyah;
+  int? _loopEndAyah;
+  int _loopRepeatTarget = 0; // 0 = infinite
+  int _loopCompletedCount = 0;
+  int _loopPauseSeconds = 0;
+  bool _isAbLoopPausing = false;
+  Timer? _abLoopPauseTimer;
+
+  // Feature #1B: Pending verse jump when switching reciters mid-surah
+  int? _pendingSeekAyahAfterTimeline;
+  bool _playingFromOfflineCache = false;
+
   bool get hasTrack => _reciter != null && _surahs.isNotEmpty;
   ReciterInfo? get reciter => _reciter;
   ReciterMoshaf? get moshaf => _moshaf ?? _reciter?.primaryMoshaf;
@@ -167,6 +181,14 @@ class AudioPlayerController extends ChangeNotifier {
   int get sleepSecondsRemaining => _sleepSecondsRemaining;
   bool get stopAtEndOfSurah => _stopAtEndOfSurah;
   bool get hasSleepTimer => _sleepSecondsRemaining > 0 || _stopAtEndOfSurah;
+
+  int? get loopStartAyah => _loopStartAyah;
+  int? get loopEndAyah => _loopEndAyah;
+  int get loopRepeatTarget => _loopRepeatTarget;
+  int get loopCompletedCount => _loopCompletedCount;
+  int get loopPauseSeconds => _loopPauseSeconds;
+  bool get hasAbLoop => _loopStartAyah != null && _loopEndAyah != null;
+  bool get isPlayingOffline => _playingFromOfflineCache;
 
   List<SyncedVerseData> get verses => _verses;
   bool get hasBasmalaItem => _verses.isNotEmpty && _verses.first.isBasmala;
@@ -233,6 +255,98 @@ class AudioPlayerController extends ChangeNotifier {
     await _playCurrentInternal();
   }
 
+  void setAbLoop({
+    required int startAyah,
+    required int endAyah,
+    int repeatTarget = 0,
+    int pauseSeconds = 0,
+  }) {
+    final maxV = max(1, totalVerseCount);
+    final a = startAyah.clamp(1, maxV);
+    final b = endAyah.clamp(a, maxV);
+    _abLoopPauseTimer?.cancel();
+    _isAbLoopPausing = false;
+    _loopStartAyah = a;
+    _loopEndAyah = b;
+    _loopRepeatTarget = repeatTarget;
+    _loopCompletedCount = 0;
+    _loopPauseSeconds = pauseSeconds.clamp(0, 10);
+    notifyListeners();
+    if (_activeAyahNumber < a || _activeAyahNumber > b) {
+      seekToVerse(a);
+    }
+  }
+
+  void clearAbLoop() {
+    _abLoopPauseTimer?.cancel();
+    _isAbLoopPausing = false;
+    _loopStartAyah = null;
+    _loopEndAyah = null;
+    _loopCompletedCount = 0;
+    notifyListeners();
+  }
+
+  void _checkAbLoopBoundary() {
+    if (!hasAbLoop || _isAbLoopPausing || !_isPlaying) return;
+    final tl = _timeline;
+    if (tl == null) return;
+    final endSpan = tl.verses.where((v) => v.ayahNumber == _loopEndAyah).firstOrNull;
+    if (endSpan == null) return;
+
+    if (_position.inMilliseconds >= endSpan.endMs - 80) {
+      _loopCompletedCount++;
+      if (_loopRepeatTarget > 0 && _loopCompletedCount >= _loopRepeatTarget) {
+        clearAbLoop();
+        pause();
+        return;
+      }
+      final targetAyah = _loopStartAyah!;
+      if (_loopPauseSeconds > 0) {
+        _isAbLoopPausing = true;
+        pause();
+        notifyListeners();
+        _abLoopPauseTimer?.cancel();
+        _abLoopPauseTimer = Timer(Duration(seconds: _loopPauseSeconds), () {
+          _isAbLoopPausing = false;
+          if (hasAbLoop) {
+            seekToVerse(targetAyah);
+          }
+        });
+      } else {
+        notifyListeners();
+        seekToVerse(targetAyah);
+      }
+    }
+  }
+
+  /// Switches to [newReciter] on the exact same Surah and automatically jumps to
+  /// the exact same currently recited verse once the new reciter's timeline loads!
+  Future<void> switchReciterAtCurrentVerse(
+    ReciterInfo newReciter, {
+    ReciterMoshaf? moshaf,
+  }) async {
+    final surah = currentSurah;
+    if (surah == null) return;
+    final preserveAyah = _activeAyahNumber > 0 ? _activeAyahNumber : 1;
+    final targetMoshaf = moshaf ?? newReciter.primaryMoshaf;
+    final allSurahs = await QuranRepository.instance.fetchSurahs();
+    final allowed = targetMoshaf.availableSurahs.toSet();
+    final queue = allowed.isEmpty
+        ? allSurahs
+        : allSurahs.where((s) => allowed.contains(s.number)).toList();
+    final idx = queue.indexWhere((s) => s.number == surah.number);
+    if (idx < 0) return;
+
+    _pendingSeekAyahAfterTimeline = preserveAyah;
+    await playQueue(
+      reciter: newReciter,
+      moshaf: targetMoshaf,
+      surahs: queue,
+      initialIndex: idx,
+      forceRestart: true,
+    );
+  }
+
   Future<void> _playCurrentInternal() async {
     final surah = currentSurah;
     final activeMoshaf = moshaf;
@@ -240,6 +354,12 @@ class AudioPlayerController extends ChangeNotifier {
     if (surah == null || activeMoshaf == null || activeReciter == null) return;
 
     final gen = ++_loadGeneration;
+    _abLoopPauseTimer?.cancel();
+    _isAbLoopPausing = false;
+    _loopStartAyah = null;
+    _loopEndAyah = null;
+    _loopCompletedCount = 0;
+
     _position = Duration.zero;
     positionNotifier.value = Duration.zero;
     _duration = Duration.zero;
@@ -251,7 +371,6 @@ class AudioPlayerController extends ChangeNotifier {
     _activeVerseProgress = 0.0;
     activeWordNotifier.value = (ayah: 1, word: 0);
 
-    // 1. Immediately populate cleaned Uthmani verses (Waqf merged + Basmala stripped from v.1!)
     final spokenVerseWords = _loadOfflineVersesSync(surah.number, includeBasmalaRow: false);
     notifyListeners();
 
@@ -260,9 +379,6 @@ class AudioPlayerController extends ChangeNotifier {
       surah: surah,
     );
 
-    // 2. Resolve deterministic exact audio URL SYNCHRONOUSLY inside user's tap gesture!
-    // For all 13 Studio word-segment reciters, starts directly on the exact Quran.com/QDC MP3
-    // with ZERO mid-playback reload and 100% Audio == Timeline lock!
     final mp3qUrl = activeMoshaf.surahAudioUrl(surah.number);
     final preferredUrl = SurahTimingService.instance.resolvePreferredAudioUrl(
       reciter: activeReciter,
@@ -273,10 +389,22 @@ class AudioPlayerController extends ChangeNotifier {
     _fallbackMp3QuranUrl = mp3qUrl;
     _triedStudioUrl = preferredUrl != mp3qUrl;
 
+    // Check offline Cache Storage first for instant airplane-mode playback!
+    String playableUrl = preferredUrl;
+    _playingFromOfflineCache = false;
+    if (QuranRepository.instance.isSurahDownloaded(activeMoshaf.id, surah.number)) {
+      final cached = await QuranRepository.instance.resolveOfflinePlayableUrl(preferredUrl);
+      if (gen != _loadGeneration) return;
+      if (cached != null && cached.isNotEmpty) {
+        playableUrl = cached;
+        _playingFromOfflineCache = true;
+      }
+    }
+
     final title = '${surah.number}. ${surah.englishName} · ${surah.nameArabic}';
 
     unawaited(_backend.playUrl(
-      preferredUrl,
+      playableUrl,
       title: title,
       artist: activeReciter.name,
       album: 'Sami3a · ${activeMoshaf.name}',
@@ -285,7 +413,7 @@ class AudioPlayerController extends ChangeNotifier {
       playbackRate: _playbackRate,
     ));
 
-    // 3. Fetch exact millisecond timeline for `_activeAudioUrl` in parallel
+    // Fetch exact millisecond timeline for `_activeAudioUrl` in parallel
     final fetchedTimeline = await SurahTimingService.instance.fetchTimeline(
       reciter: activeReciter,
       moshaf: activeMoshaf,
@@ -357,6 +485,11 @@ class AudioPlayerController extends ChangeNotifier {
     if (timeline.hasBasmalaSpan && !hasBasmalaItem) {
       _loadOfflineVersesSync(surahNumber, includeBasmalaRow: true);
     }
+    final pendingAyah = _pendingSeekAyahAfterTimeline;
+    _pendingSeekAyahAfterTimeline = null;
+    if (pendingAyah != null && pendingAyah > 1) {
+      unawaited(seekToVerse(pendingAyah));
+    }
     _updateLiveWordTracking();
     notifyListeners();
   }
@@ -420,6 +553,11 @@ class AudioPlayerController extends ChangeNotifier {
     _timeline = fallbackTl;
     if (fallbackTl.hasBasmalaSpan && !hasBasmalaItem) {
       _loadOfflineVersesSync(surah.number, includeBasmalaRow: true);
+    }
+    final pendingAyah = _pendingSeekAyahAfterTimeline;
+    if (pendingAyah != null && pendingAyah > 1) {
+      _pendingSeekAyahAfterTimeline = null;
+      unawaited(seekToVerse(pendingAyah));
     }
   }
 
@@ -567,6 +705,13 @@ class AudioPlayerController extends ChangeNotifier {
   Future<void> stopAndDismiss() async {
     _loadGeneration++;
     _sleepTimer?.cancel();
+    _abLoopPauseTimer?.cancel();
+    _isAbLoopPausing = false;
+    _loopStartAyah = null;
+    _loopEndAyah = null;
+    _loopCompletedCount = 0;
+    _pendingSeekAyahAfterTimeline = null;
+    _playingFromOfflineCache = false;
     await _backend.stop();
     _reciter = null;
     _moshaf = null;

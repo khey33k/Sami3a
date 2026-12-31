@@ -1,13 +1,11 @@
-import 'dart:ui' as ui;
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import '../models/quran_models.dart';
 import '../services/quran_repository.dart';
-import '../services/share_card_exporter.dart';
 import '../theme/sami3a_theme.dart';
 import '../widgets/reciter_avatar.dart';
+import '../widgets/verse_share_sheet.dart';
 import 'audio_tab.dart';
 import 'read_tab.dart';
 
@@ -184,260 +182,16 @@ class _MatchResultScreenState extends State<MatchResultScreen> {
   }
 
   void _openShareCardSheet() {
-    final cardKey = GlobalKey();
-    int themeIdx = 0;
-    bool exporting = false;
-
-    const themes = [
-      (
-        name: 'Nuit Shazam',
-        colors: [Color(0xFF0088FF), Color(0xFF003B99), Color(0xFF040B1D)],
-        accent: Sami3aColors.goldSoft,
-      ),
-      (
-        name: 'Émeraude & Or',
-        colors: [Color(0xFF0D6E55), Color(0xFF063A2E), Color(0xFF041411)],
-        accent: Sami3aColors.gold,
-      ),
-      (
-        name: 'Minuit Royal',
-        colors: [Color(0xFF281A5C), Color(0xFF130D33), Color(0xFF060414)],
-        accent: Sami3aColors.shazamCyan,
-      ),
-    ];
-
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Sami3aColors.bgNavy,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-      ),
-      builder: (ctx) {
-        return StatefulBuilder(
-          builder: (ctx, setModalState) {
-            final t = themes[themeIdx];
-            final frText = _enrichment?.french ?? _current.primaryAyah.frenchTranslation ?? '';
-
-            Future<void> exportPng() async {
-              setModalState(() => exporting = true);
-              try {
-                final boundary =
-                    cardKey.currentContext?.findRenderObject() as RenderRepaintBoundary?;
-                if (boundary == null) throw Exception('Rendu indisponible');
-                final image = await boundary.toImage(pixelRatio: 3.0);
-                final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
-                if (byteData == null) throw Exception('Encodage PNG échoué');
-                final bytes = byteData.buffer.asUint8List();
-                final filename =
-                    'sami3a_s${_current.primaryAyah.surahNumber}_v${_current.primaryAyah.numberInSurah}.png';
-                final msg = await exportVerseCardPng(bytes, filename);
-                if (!mounted) return;
-                if (ctx.mounted) Navigator.pop(ctx);
-                ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
-              } catch (e) {
-                if (!mounted) return;
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text('Export impossible : $e')),
-                );
-              } finally {
-                if (ctx.mounted) setModalState(() => exporting = false);
-              }
-            }
-
-            return SafeArea(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      width: 40,
-                      height: 4,
-                      decoration: BoxDecoration(
-                        color: Colors.white24,
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-                    const Text(
-                      'Carte Verset Partageable',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 19,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    // Theme selector pills
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: List.generate(themes.length, (i) {
-                        final selected = themeIdx == i;
-                        return Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 4),
-                          child: ChoiceChip(
-                            label: Text(themes[i].name),
-                            selected: selected,
-                            onSelected: (_) => setModalState(() => themeIdx = i),
-                          ),
-                        );
-                      }),
-                    ),
-                    const SizedBox(height: 14),
-                    // Exportable high-res Story Card
-                    RepaintBoundary(
-                      key: cardKey,
-                      child: Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.all(26),
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(26),
-                          gradient: LinearGradient(
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                            colors: t.colors,
-                          ),
-                          border: Border.all(color: Colors.white.withValues(alpha: 0.2)),
-                        ),
-                        child: Stack(
-                          children: [
-                            Positioned.fill(
-                              child: CustomPaint(
-                                painter: IslamicStarPatternPainter(
-                                  color: Colors.white.withValues(alpha: 0.06),
-                                ),
-                              ),
-                            ),
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                Row(
-                                  children: [
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 10, vertical: 4),
-                                      decoration: BoxDecoration(
-                                        borderRadius: BorderRadius.circular(14),
-                                        color: Colors.white.withValues(alpha: 0.14),
-                                      ),
-                                      child: Text(
-                                        _current.primaryAyah.surahNameArabic,
-                                        style: Sami3aTypography.quran(
-                                          fontSize: 16,
-                                          color: t.accent,
-                                          height: 1.3,
-                                        ),
-                                      ),
-                                    ),
-                                    const Spacer(),
-                                    Text(
-                                      'Verset ${_current.primaryAyah.numberInSurah}',
-                                      style: const TextStyle(
-                                        color: Colors.white70,
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 22),
-                                Text(
-                                  _current.combinedArabicText,
-                                  textAlign: TextAlign.center,
-                                  textDirection: TextDirection.rtl,
-                                  style: Sami3aTypography.quran(
-                                    fontSize: 28,
-                                    color: Colors.white,
-                                    height: 2.0,
-                                  ),
-                                ),
-                                if (frText.isNotEmpty) ...[
-                                  const SizedBox(height: 16),
-                                  Text(
-                                    '« $frText »',
-                                    textAlign: TextAlign.center,
-                                    style: const TextStyle(
-                                      color: Color(0xE0FFFFFF),
-                                      fontSize: 14,
-                                      height: 1.5,
-                                      fontStyle: FontStyle.italic,
-                                    ),
-                                  ),
-                                ],
-                                const SizedBox(height: 22),
-                                Row(
-                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    Text(
-                                      _current.referenceLabel,
-                                      style: TextStyle(
-                                        color: t.accent,
-                                        fontSize: 11.5,
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                                    const Text(
-                                      'SAMI3A',
-                                      style: TextStyle(
-                                        color: Colors.white54,
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w900,
-                                        letterSpacing: 2,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: OutlinedButton.icon(
-                            onPressed: () {
-                              Navigator.pop(ctx);
-                              _copyVerse();
-                            },
-                            icon: const Icon(Icons.copy_rounded, size: 18),
-                            label: const Text('Copier texte'),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: ElevatedButton.icon(
-                            onPressed: exporting ? null : exportPng,
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: Sami3aColors.shazamBlue,
-                              foregroundColor: Colors.white,
-                              padding: const EdgeInsets.symmetric(vertical: 13),
-                            ),
-                            icon: exporting
-                                ? const SizedBox(
-                                    width: 16,
-                                    height: 16,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                      color: Colors.white,
-                                    ),
-                                  )
-                                : const Icon(Icons.download_rounded, size: 18),
-                            label: const Text('Télécharger PNG'),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            );
-          },
-        );
-      },
+    final frText = _enrichment?.french ?? _current.primaryAyah.frenchTranslation ?? '';
+    showVerseShareSheet(
+      context,
+      arabicText: _current.combinedArabicText,
+      frenchTranslation: frText,
+      surahNameArabic: _current.primaryAyah.surahNameArabic,
+      referenceLabel: _current.referenceLabel,
+      surahNumber: _current.primaryAyah.surahNumber,
+      ayahNumber: _current.primaryAyah.numberInSurah,
+      reciter: _current.reciterPrediction?.topMatch.reciter,
     );
   }
 

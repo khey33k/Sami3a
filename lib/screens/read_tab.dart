@@ -2,10 +2,13 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../data/quran_navigation_data.dart';
 import '../models/quran_models.dart';
 import '../services/audio_player_controller.dart';
 import '../services/quran_repository.dart';
+import '../services/tajwid_highlighter.dart';
 import '../theme/sami3a_theme.dart';
+import '../widgets/verse_share_sheet.dart';
 
 /// Upgraded Bibliothèque / Lire tab:
 /// - Persistent "Reprendre la lecture" banner
@@ -25,6 +28,7 @@ class _ReadTabState extends State<ReadTab> {
   final QuranRepository _repo = QuranRepository.instance;
   String _query = '';
   String _filter = 'all'; // all, favorites, meccan, medinan
+  String _browseMode = 'surahs'; // surahs, juz, hizb, pages
 
   static const List<int> _quickSurahNumbers = [1, 18, 36, 55, 56, 67, 112];
 
@@ -50,6 +54,158 @@ class _ReadTabState extends State<ReadTab> {
     setState(() {
       _surahsFuture = _repo.fetchSurahs();
     });
+  }
+
+  void _openCoord(List<SurahInfo> allSurahs, QuranCoord coord) {
+    final surah = allSurahs.where((s) => s.number == coord.surah).firstOrNull ??
+        SurahInfo(number: coord.surah, nameArabic: '', englishName: 'Sourate ${coord.surah}');
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ReaderScreen(
+          surah: surah,
+          allSurahs: allSurahs,
+          highlightAyahNumber: coord.ayah,
+        ),
+      ),
+    );
+  }
+
+  void _openKhatmaSheet(List<SurahInfo> allSurahs) {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Sami3aColors.bgNavy,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (ctx) => ListenableBuilder(
+        listenable: _repo,
+        builder: (_, _) {
+          final plan = _repo.khatmaPlan;
+          final nextPage = plan.nextUnreadPage;
+          final nextCoord = kPageStarts[(nextPage - 1).clamp(0, kPageStarts.length - 1)];
+
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 14, 20, 22),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 40,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: Colors.white24,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      const Icon(Icons.auto_stories_rounded, color: Sami3aColors.emerald),
+                      const SizedBox(width: 8),
+                      const Expanded(
+                        child: Text(
+                          'Plan de Khatma (604 pages)',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      Text(
+                        '${plan.percent}%',
+                        style: const TextStyle(
+                          color: Sami3aColors.emerald,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  LinearProgressIndicator(
+                    value: plan.progress,
+                    minHeight: 7,
+                    backgroundColor: Colors.white12,
+                    color: Sami3aColors.emerald,
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    plan.isActive
+                        ? '${plan.pagesReadCount} / 604 pages lues · Objectif ${plan.pagesPerDay} p./jour · ${plan.remainingToday} p. restantes aujourd\'hui'
+                        : 'Choisissez votre rythme pour terminer le Coran complet (Mushaf de Médine, 604 pages).',
+                    style: const TextStyle(color: Colors.white70, fontSize: 12.5, height: 1.4),
+                  ),
+                  const SizedBox(height: 14),
+                  const Text(
+                    'RYTHME SOUHAITÉ',
+                    style: TextStyle(
+                      color: Sami3aColors.gold,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 1.2,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      for (final opt in const [
+                        (15, '15 j (41 p./j)'),
+                        (30, '30 j · Ramadan (21 p./j)'),
+                        (60, '60 j (11 p./j)'),
+                        (90, '90 j (7 p./j)'),
+                      ])
+                        ChoiceChip(
+                          label: Text(opt.$2),
+                          selected: plan.isActive && plan.targetDays == opt.$1,
+                          onSelected: (_) => _repo.startKhatmaPlan(opt.$1),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      if (plan.isActive) ...[
+                        OutlinedButton(
+                          onPressed: () => _repo.resetKhatmaPlan(),
+                          child: const Text('Réinitialiser',
+                              style: TextStyle(color: Sami3aColors.coral)),
+                        ),
+                        const SizedBox(width: 10),
+                      ],
+                      Expanded(
+                        child: ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: Sami3aColors.emerald,
+                            foregroundColor: Colors.black,
+                            padding: const EdgeInsets.symmetric(vertical: 13),
+                          ),
+                          onPressed: () {
+                            if (!plan.isActive) _repo.startKhatmaPlan(30);
+                            Navigator.pop(ctx);
+                            _openCoord(allSurahs, nextCoord);
+                          },
+                          icon: const Icon(Icons.menu_book_rounded),
+                          label: Text('Lire la page $nextPage'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
   }
 
   /// Parses `surah:ayah` direct reference (e.g. `2:255` -> Ayat Al-Kursi).
@@ -283,42 +439,166 @@ class _ReadTabState extends State<ReadTab> {
                     ),
                   ),
 
-                // Filter Strip
-                SizedBox(
-                  height: 36,
-                  child: ListView(
-                    scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                // Persistent Khatma Plan Compact Banner
+                GlassCard(
+                  isHighlighted: _repo.khatmaPlan.isActive,
+                  highlightColor: Sami3aColors.emerald,
+                  margin: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  onTap: () => _openKhatmaSheet(allSurahs),
+                  child: Row(
                     children: [
-                      _FilterChip(
-                        label: 'Toutes (114)',
-                        selected: _filter == 'all',
-                        onTap: () => setState(() => _filter = 'all'),
+                      Container(
+                        width: 36,
+                        height: 36,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: Sami3aColors.emerald.withValues(alpha: 0.18),
+                        ),
+                        child: Center(
+                          child: _repo.khatmaPlan.isActive
+                              ? Text(
+                                  '${_repo.khatmaPlan.percent}%',
+                                  style: const TextStyle(
+                                    color: Sami3aColors.emerald,
+                                    fontWeight: FontWeight.w900,
+                                    fontSize: 10.5,
+                                  ),
+                                )
+                              : const Icon(Icons.flag_rounded,
+                                  color: Sami3aColors.emerald, size: 19),
+                        ),
                       ),
-                      const SizedBox(width: 8),
-                      _FilterChip(
-                        label: 'Favoris (${_repo.favoriteSurahNumbers.length})',
-                        selected: _filter == 'favorites',
-                        onTap: () => setState(() => _filter = 'favorites'),
+                      const SizedBox(width: 11),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              _repo.khatmaPlan.isActive
+                                  ? 'KHATMA · ${_repo.khatmaPlan.pagesReadCount}/604 PAGES'
+                                  : 'PLAN DE KHATMA (604 PAGES)',
+                              style: const TextStyle(
+                                color: Sami3aColors.emerald,
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: 1.2,
+                              ),
+                            ),
+                            Text(
+                              _repo.khatmaPlan.isActive
+                                  ? 'Objectif ${_repo.khatmaPlan.targetDays} j · ${_repo.khatmaPlan.remainingToday} p. restantes · Page ${_repo.khatmaPlan.nextUnreadPage}'
+                                  : 'Terminez le Coran en 15, 30 ou 60 jours avec suivi quotidien',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w600,
+                                fontSize: 12.5,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                      const SizedBox(width: 8),
-                      _FilterChip(
-                        label: 'Mecquoises',
-                        selected: _filter == 'meccan',
-                        onTap: () => setState(() => _filter = 'meccan'),
-                      ),
-                      const SizedBox(width: 8),
-                      _FilterChip(
-                        label: 'Médinoises',
-                        selected: _filter == 'medinan',
-                        onTap: () => setState(() => _filter = 'medinan'),
-                      ),
+                      const Icon(Icons.chevron_right_rounded, color: Colors.white54),
                     ],
                   ),
                 ),
 
+                // Apple Segmented Browse Mode: Sourates · Juz · Hizb · Pages
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 2),
+                  child: Container(
+                    padding: const EdgeInsets.all(3),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(14),
+                      color: Colors.white.withValues(alpha: 0.06),
+                      border: Border.all(color: Colors.white.withValues(alpha: 0.09)),
+                    ),
+                    child: Row(
+                      children: [
+                        for (final tab in const [
+                          ('surahs', 'Sourates'),
+                          ('juz', 'Juz (30)'),
+                          ('hizb', 'Hizb (60)'),
+                          ('pages', 'Pages'),
+                        ])
+                          Expanded(
+                            child: GestureDetector(
+                              onTap: () {
+                                HapticFeedback.selectionClick();
+                                setState(() => _browseMode = tab.$1);
+                              },
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 180),
+                                padding: const EdgeInsets.symmetric(vertical: 7),
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(11),
+                                  color: _browseMode == tab.$1
+                                      ? Sami3aColors.shazamBlue
+                                      : Colors.transparent,
+                                ),
+                                child: Text(
+                                  tab.$2,
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    color: _browseMode == tab.$1
+                                        ? Colors.white
+                                        : Colors.white60,
+                                    fontSize: 11.5,
+                                    fontWeight: _browseMode == tab.$1
+                                        ? FontWeight.w800
+                                        : FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+
+                // Filter Strip (Surahs mode)
+                if (_browseMode == 'surahs')
+                  SizedBox(
+                    height: 36,
+                    child: ListView(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      children: [
+                        _FilterChip(
+                          label: 'Toutes (114)',
+                          selected: _filter == 'all',
+                          onTap: () => setState(() => _filter = 'all'),
+                        ),
+                        const SizedBox(width: 8),
+                        _FilterChip(
+                          label: 'Favoris (${_repo.favoriteSurahNumbers.length})',
+                          selected: _filter == 'favorites',
+                          onTap: () => setState(() => _filter = 'favorites'),
+                        ),
+                        const SizedBox(width: 8),
+                        _FilterChip(
+                          label: 'Mecquoises',
+                          selected: _filter == 'meccan',
+                          onTap: () => setState(() => _filter = 'meccan'),
+                        ),
+                        const SizedBox(width: 8),
+                        _FilterChip(
+                          label: 'Médinoises',
+                          selected: _filter == 'medinan',
+                          onTap: () => setState(() => _filter = 'medinan'),
+                        ),
+                      ],
+                    ),
+                  ),
+
                 // Quick-Access Frequent Surahs Strip
-                if (_query.isEmpty && _filter == 'all' && quickSurahs.isNotEmpty)
+                if (_browseMode == 'surahs' &&
+                    _query.isEmpty &&
+                    _filter == 'all' &&
+                    quickSurahs.isNotEmpty)
                   SizedBox(
                     height: 44,
                     child: ListView.builder(
@@ -355,7 +635,7 @@ class _ReadTabState extends State<ReadTab> {
                     ),
                   ),
 
-                // Surahs List
+                // Main Browse List: Surahs OR Juz (30) OR Hizb (60) OR Madina Pages (604)
                 Expanded(
                   child: snap.connectionState == ConnectionState.waiting && allSurahs.isEmpty
                       ? const Center(
@@ -371,7 +651,9 @@ class _ReadTabState extends State<ReadTab> {
                                 label: const Text('Réessayer'),
                               ),
                             )
-                          : filtered.isEmpty
+                          : _browseMode != 'surahs'
+                              ? _buildStructureList(allSurahs)
+                              : filtered.isEmpty
                               ? Center(
                                   child: Text(
                                     _filter == 'favorites'
@@ -491,6 +773,139 @@ class _ReadTabState extends State<ReadTab> {
       ),
     );
   }
+
+  Widget _buildStructureList(List<SurahInfo> allSurahs) {
+    final byNum = {for (final s in allSurahs) s.number: s};
+    final coords = _browseMode == 'juz'
+        ? kJuzStarts
+        : (_browseMode == 'hizb' ? kHizbStarts : kPageStarts);
+    final unitLabel = _browseMode == 'juz'
+        ? 'Juz'
+        : (_browseMode == 'hizb' ? 'Hizb' : 'Page');
+
+    final indices = <int>[];
+    for (int i = 0; i < coords.length; i++) {
+      if (_query.isEmpty) {
+        indices.add(i);
+      } else {
+        final numStr = '${i + 1}';
+        final s = byNum[coords[i].surah];
+        if (numStr == _query ||
+            '$unitLabel $numStr'.toLowerCase().contains(_query) ||
+            (s != null &&
+                (s.englishName.toLowerCase().contains(_query) ||
+                    s.nameArabic.contains(_query)))) {
+          indices.add(i);
+        }
+      }
+    }
+
+    return ListView.builder(
+      cacheExtent: 650,
+      padding: const EdgeInsets.only(top: 6, bottom: 115),
+      itemCount: indices.length,
+      itemBuilder: (_, rawIdx) {
+        final idx = indices[rawIdx];
+        final number = idx + 1;
+        final coord = coords[idx];
+        final surah = byNum[coord.surah];
+        final isPageDone =
+            _browseMode == 'pages' && _repo.khatmaPlan.completedPages.contains(number);
+
+        return GlassCard(
+          isHighlighted: isPageDone,
+          highlightColor: Sami3aColors.emerald,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          onTap: () => _openCoord(allSurahs, coord),
+          child: Row(
+            children: [
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(13),
+                  gradient: LinearGradient(
+                    colors: isPageDone
+                        ? const [Sami3aColors.emerald, Color(0xFF007A55)]
+                        : [
+                            Sami3aColors.shazamBlue.withValues(alpha: 0.35),
+                            Sami3aColors.shazamBlueDeep.withValues(alpha: 0.2),
+                          ],
+                  ),
+                  border: Border.all(
+                    color: (isPageDone
+                            ? Sami3aColors.emerald
+                            : Sami3aColors.shazamBlueBright)
+                        .withValues(alpha: 0.45),
+                  ),
+                ),
+                child: Center(
+                  child: Text(
+                    '$number',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w800,
+                      fontSize: 13.5,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 13),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '$unitLabel $number',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 15.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Début : ${surah?.englishName ?? 'Sourate ${coord.surah}'} · Verset ${coord.ayah}',
+                      style: const TextStyle(
+                        color: Sami3aColors.textMuted,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (surah != null)
+                Text(
+                  surah.nameArabic,
+                  style: Sami3aTypography.quran(
+                    color: Sami3aColors.goldSoft,
+                    fontSize: 20,
+                    fontWeight: FontWeight.w700,
+                    height: 1.3,
+                  ),
+                ),
+              if (_browseMode == 'pages') ...[
+                const SizedBox(width: 6),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  tooltip: isPageDone ? 'Page lue (Khatma)' : 'Marquer lue',
+                  onPressed: () {
+                    HapticFeedback.selectionClick();
+                    _repo.markKhatmaPageRead(number, completed: !isPageDone);
+                  },
+                  icon: Icon(
+                    isPageDone ? Icons.check_circle_rounded : Icons.circle_outlined,
+                    color: isPageDone ? Sami3aColors.emerald : Colors.white24,
+                    size: 21,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        );
+      },
+    );
+  }
 }
 
 class _FilterChip extends StatelessWidget {
@@ -563,6 +978,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
   late double _arabicFontSize;
   late bool _showPhonetic;
   late bool _showFrench;
+  late bool _showTajwid;
   late bool _isMushafMode;
   late ReaderThemeMode _themeMode;
   late String _audioEdition;
@@ -584,6 +1000,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
     _arabicFontSize = _repo.readerFontSize;
     _showPhonetic = _repo.readerShowPhonetic;
     _showFrench = _repo.readerShowFrench;
+    _showTajwid = _repo.readerShowTajwid;
     _isMushafMode = _repo.readerMushafMode;
     _themeMode = _repo.readerThemeMode;
     _audioEdition = _repo.readerAudioEdition;
@@ -865,6 +1282,20 @@ class _ReaderScreenState extends State<ReaderScreen> {
                     ),
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
+                      title: const Text('Coloration Tajwid (Mushaf)',
+                          style: TextStyle(color: Colors.white, fontSize: 14)),
+                      subtitle: const Text('Ghunna · Qalqalah · Madd · Ikhfa · Idgham',
+                          style: TextStyle(color: Colors.white54, fontSize: 11.5)),
+                      value: _showTajwid,
+                      activeThumbColor: Sami3aColors.emerald,
+                      onChanged: (v) {
+                        setState(() => _showTajwid = v);
+                        setSheetState(() {});
+                        _repo.updateReaderPrefs(showTajwid: v);
+                      },
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
                       title: const Text('Afficher la phonétique',
                           style: TextStyle(color: Colors.white, fontSize: 14)),
                       value: _showPhonetic,
@@ -951,6 +1382,23 @@ class _ReaderScreenState extends State<ReaderScreen> {
                         onPressed: () {
                           Navigator.pop(ctx);
                           _playVerseAtIndex(index);
+                        },
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.ios_share_rounded, color: Sami3aColors.goldSoft, size: 21),
+                        tooltip: 'Partager la carte HD',
+                        onPressed: () {
+                          Navigator.pop(ctx);
+                          showVerseShareSheet(
+                            context,
+                            arabicText: v['ar'] ?? '',
+                            frenchTranslation: v['fr'] ?? '',
+                            surahNameArabic: widget.surah.nameArabic,
+                            referenceLabel:
+                                'Sourate ${widget.surah.englishName} · Verset $ayahNum',
+                            surahNumber: widget.surah.number,
+                            ayahNumber: ayahNum,
+                          );
                         },
                       ),
                       IconButton(
@@ -1105,6 +1553,18 @@ class _ReaderScreenState extends State<ReaderScreen> {
         ),
         actions: [
           IconButton(
+            tooltip: _showTajwid ? 'Masquer couleurs Tajwid' : 'Coloration Tajwid',
+            icon: Icon(
+              Icons.palette_rounded,
+              color: _showTajwid ? Sami3aColors.emerald : primaryText.withValues(alpha: 0.7),
+            ),
+            onPressed: () {
+              HapticFeedback.selectionClick();
+              setState(() => _showTajwid = !_showTajwid);
+              _repo.updateReaderPrefs(showTajwid: _showTajwid);
+            },
+          ),
+          IconButton(
             tooltip: _isMushafMode ? 'Mode Versets' : 'Mode Mushaf',
             icon: Icon(
               _isMushafMode ? Icons.view_agenda_rounded : Icons.menu_book_rounded,
@@ -1124,13 +1584,85 @@ class _ReaderScreenState extends State<ReaderScreen> {
       ),
       body: Column(
         children: [
-          // Subtle Reading Progress Bar
+          // Subtle Reading Progress Bar + Page/Juz Khatma Ribbon
           LinearProgressIndicator(
             value: _scrollProgress,
             minHeight: 2.5,
             backgroundColor: primaryText.withValues(alpha: 0.08),
             color: accentColor,
           ),
+          Builder(
+            builder: (_) {
+              final curAyah = (_playingVerseIndex != null
+                      ? _playingVerseIndex! + 1
+                      : (widget.highlightAyahNumber ?? 1))
+                  .clamp(1, widget.surah.numberOfAyahs > 0 ? widget.surah.numberOfAyahs : 1);
+              final curPage = pageForAyah(widget.surah.number, curAyah);
+              final curJuz = juzForAyah(widget.surah.number, curAyah);
+              final pageRead = _repo.khatmaPlan.completedPages.contains(curPage);
+              return Padding(
+                padding: const EdgeInsets.fromLTRB(16, 6, 16, 2),
+                child: Row(
+                  children: [
+                    Text(
+                      'Juz $curJuz · Page $curPage / 604',
+                      style: TextStyle(
+                        color: secondaryText,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const Spacer(),
+                    GestureDetector(
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        _repo.markKhatmaPageRead(curPage, completed: !pageRead);
+                        setState(() {});
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(12),
+                          color: (pageRead ? Sami3aColors.emerald : accentColor)
+                              .withValues(alpha: 0.16),
+                          border: Border.all(
+                            color: (pageRead ? Sami3aColors.emerald : accentColor)
+                                .withValues(alpha: 0.45),
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              pageRead
+                                  ? Icons.check_circle_rounded
+                                  : Icons.bookmark_add_outlined,
+                              size: 13,
+                              color: pageRead ? Sami3aColors.emerald : accentColor,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              pageRead ? 'Page $curPage lue' : 'Valider p.$curPage',
+                              style: TextStyle(
+                                color: pageRead ? Sami3aColors.emerald : accentColor,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+          if (_showTajwid)
+            Padding(
+              padding: const EdgeInsets.only(top: 4, bottom: 2),
+              child: TajwidLegendStrip(isSepia: isSepia),
+            ),
 
           Expanded(
             child: FutureBuilder<List<Map<String, String>>>(
@@ -1309,16 +1841,27 @@ class _ReaderScreenState extends State<ReaderScreen> {
                       _playingVerseIndex == i || widget.highlightAyahNumber == ayahNum;
                   return TextSpan(
                     children: [
-                      TextSpan(
-                        text: '${v['ar'] ?? ''} ',
-                        recognizer: TapGestureRecognizer()
-                          ..onTap = () => _openVerseDetailModal(i),
-                        style: Sami3aTypography.quran(
-                          fontSize: _arabicFontSize,
-                          color: isCurrent ? accentColor : primaryText,
-                          height: 2.15,
+                      if (_showTajwid && !isCurrent)
+                        ...TajwidHighlighter.buildSpans(
+                          '${v['ar'] ?? ''} ',
+                          isSepia: isSepia,
+                          baseStyle: Sami3aTypography.quran(
+                            fontSize: _arabicFontSize,
+                            color: primaryText,
+                            height: 2.15,
+                          ),
+                        )
+                      else
+                        TextSpan(
+                          text: '${v['ar'] ?? ''} ',
+                          recognizer: TapGestureRecognizer()
+                            ..onTap = () => _openVerseDetailModal(i),
+                          style: Sami3aTypography.quran(
+                            fontSize: _arabicFontSize,
+                            color: isCurrent ? accentColor : primaryText,
+                            height: 2.15,
+                          ),
                         ),
-                      ),
                       TextSpan(
                         text: '﴿${_toArabicIndicDigits(ayahNum)}﴾ ',
                         recognizer: TapGestureRecognizer()
@@ -1430,6 +1973,23 @@ class _ReaderScreenState extends State<ReaderScreen> {
                 ),
                 IconButton(
                   visualDensity: VisualDensity.compact,
+                  tooltip: 'Partager carte HD',
+                  icon: Icon(Icons.ios_share_rounded, color: secondaryText, size: 18),
+                  onPressed: () {
+                    showVerseShareSheet(
+                      context,
+                      arabicText: v['ar'] ?? '',
+                      frenchTranslation: v['fr'] ?? '',
+                      surahNameArabic: widget.surah.nameArabic,
+                      referenceLabel:
+                          'Sourate ${widget.surah.englishName} · Verset $ayahNum',
+                      surahNumber: widget.surah.number,
+                      ayahNumber: ayahNum,
+                    );
+                  },
+                ),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
                   icon: Icon(Icons.copy_rounded, color: secondaryText, size: 18),
                   onPressed: () {
                     Clipboard.setData(ClipboardData(
@@ -1447,16 +2007,35 @@ class _ReaderScreenState extends State<ReaderScreen> {
               ],
             ),
             const SizedBox(height: 12),
-            Text(
-              v['ar'] ?? '',
-              textAlign: TextAlign.right,
-              textDirection: TextDirection.rtl,
-              style: Sami3aTypography.quran(
-                fontSize: _arabicFontSize,
-                color: primaryText,
-                height: 2.05,
+            if (_showTajwid)
+              Directionality(
+                textDirection: TextDirection.rtl,
+                child: RichText(
+                  textAlign: TextAlign.right,
+                  text: TextSpan(
+                    children: TajwidHighlighter.buildSpans(
+                      v['ar'] ?? '',
+                      isSepia: isSepia,
+                      baseStyle: Sami3aTypography.quran(
+                        fontSize: _arabicFontSize,
+                        color: primaryText,
+                        height: 2.05,
+                      ),
+                    ),
+                  ),
+                ),
+              )
+            else
+              Text(
+                v['ar'] ?? '',
+                textAlign: TextAlign.right,
+                textDirection: TextDirection.rtl,
+                style: Sami3aTypography.quran(
+                  fontSize: _arabicFontSize,
+                  color: primaryText,
+                  height: 2.05,
+                ),
               ),
-            ),
             if (_showPhonetic && (v['ph']?.isNotEmpty ?? false)) ...[
               Divider(color: primaryText.withValues(alpha: 0.1), height: 22),
               Text(

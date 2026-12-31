@@ -107,6 +107,7 @@ enum DetectionMode {
 }
 
 enum WhisperProvider {
+  onDeviceTarteel,
   huggingfaceTarteel,
   openaiWhisper,
   customServer,
@@ -493,6 +494,76 @@ class LastReadPosition {
         updatedAt: DateTime.fromMillisecondsSinceEpoch(
           (j['ts'] as num?)?.toInt() ?? DateTime.now().millisecondsSinceEpoch,
         ),
+      );
+}
+
+/// Persistent Khatma reading plan (604 Madina Mushaf pages over N days).
+class KhatmaPlan {
+  final bool isActive;
+  final int targetDays;
+  final Set<int> completedPages;
+  final int startEpochMs;
+
+  const KhatmaPlan({
+    this.isActive = false,
+    this.targetDays = 30,
+    this.completedPages = const {},
+    this.startEpochMs = 0,
+  });
+
+  static const int totalPages = 604;
+
+  int get pagesReadCount => completedPages.length.clamp(0, totalPages);
+  double get progress => (pagesReadCount / totalPages).clamp(0.0, 1.0);
+  int get percent => (progress * 100).round();
+  int get pagesPerDay => (totalPages / (targetDays < 1 ? 30 : targetDays)).ceil();
+
+  int get nextUnreadPage {
+    for (int p = 1; p <= totalPages; p++) {
+      if (!completedPages.contains(p)) return p;
+    }
+    return totalPages;
+  }
+
+  int get daysElapsed {
+    if (startEpochMs <= 0) return 1;
+    final diff = DateTime.now()
+        .difference(DateTime.fromMillisecondsSinceEpoch(startEpochMs))
+        .inDays;
+    return (diff + 1).clamp(1, targetDays < 1 ? 30 : targetDays);
+  }
+
+  int get expectedPagesByToday => (daysElapsed * pagesPerDay).clamp(0, totalPages);
+  int get remainingToday =>
+      (expectedPagesByToday - pagesReadCount).clamp(0, totalPages);
+
+  KhatmaPlan copyWith({
+    bool? isActive,
+    int? targetDays,
+    Set<int>? completedPages,
+    int? startEpochMs,
+  }) =>
+      KhatmaPlan(
+        isActive: isActive ?? this.isActive,
+        targetDays: targetDays ?? this.targetDays,
+        completedPages: completedPages ?? this.completedPages,
+        startEpochMs: startEpochMs ?? this.startEpochMs,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'act': isActive,
+        'days': targetDays,
+        'pgs': completedPages.toList(),
+        'st': startEpochMs,
+      };
+
+  factory KhatmaPlan.fromJson(Map<String, dynamic> j) => KhatmaPlan(
+        isActive: (j['act'] as bool?) ?? false,
+        targetDays: (j['days'] as num?)?.toInt() ?? 30,
+        completedPages: ((j['pgs'] as List<dynamic>?) ?? const [])
+            .map((e) => (e as num).toInt())
+            .toSet(),
+        startEpochMs: (j['st'] as num?)?.toInt() ?? 0,
       );
 }
 

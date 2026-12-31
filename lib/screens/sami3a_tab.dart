@@ -47,6 +47,9 @@ class _Sami3aTabState extends State<Sami3aTab> with TickerProviderStateMixin {
   String _liveTranscript = '';
   String? _statusError;
   double _soundLevel = 0.0;
+  double _whisperProgress = 0.0;
+  String _whisperStatusText = '';
+  bool _applyAmbientNoiseFilter = true;
   int _hintIndex = 0;
   int _whisperSecondsLeft = 8;
 
@@ -507,12 +510,27 @@ class _Sami3aTabState extends State<Sami3aTab> with TickerProviderStateMixin {
     required String filename,
     required Duration elapsed,
   }) async {
+    setState(() {
+      _whisperProgress = 0.05;
+      _whisperStatusText = _repo.whisperProvider == WhisperProvider.onDeviceTarteel
+          ? 'Préparation Whisper Coran IA intégré…'
+          : 'Envoi vers Whisper Coran IA…';
+    });
+
     final whisperRes = await QuranWhisperService.transcribeAudio(
       audioBytes: bytes,
       filename: filename,
       provider: _repo.whisperProvider,
       apiKey: _repo.whisperApiKey,
       customServerUrl: _repo.customWhisperUrl,
+      applyNoiseFilter: _applyAmbientNoiseFilter,
+      onProgress: (pct, status) {
+        if (!mounted) return;
+        setState(() {
+          _whisperProgress = pct;
+          _whisperStatusText = status;
+        });
+      },
     );
 
     final matches = _repo.engine.search(whisperRes.transcript, maxResults: 5);
@@ -902,6 +920,12 @@ class _Sami3aTabState extends State<Sami3aTab> with TickerProviderStateMixin {
                       runSpacing: 6,
                       children: [
                         ChoiceChip(
+                          label: const Text('Intégré (0 clé · Sur appareil)'),
+                          selected: provider == WhisperProvider.onDeviceTarteel,
+                          onSelected: (_) => setModalState(
+                              () => provider = WhisperProvider.onDeviceTarteel),
+                        ),
+                        ChoiceChip(
                           label: const Text('Tarteel Coran (HF)'),
                           selected: provider == WhisperProvider.huggingfaceTarteel,
                           onSelected: (_) => setModalState(
@@ -921,26 +945,61 @@ class _Sami3aTabState extends State<Sami3aTab> with TickerProviderStateMixin {
                         ),
                       ],
                     ),
-                    const SizedBox(height: 14),
-                    TextField(
-                      controller: apiKeyCtrl,
-                      obscureText: true,
-                      style: const TextStyle(color: Colors.white),
-                      decoration: InputDecoration(
-                        labelText: provider == WhisperProvider.huggingfaceTarteel
-                            ? 'Token Hugging Face (hf_...)'
-                            : provider == WhisperProvider.openaiWhisper
-                                ? 'Clé API OpenAI (sk-...)'
-                                : 'Bearer Token (optionnel)',
-                        labelStyle: const TextStyle(color: Colors.white60, fontSize: 13),
-                        filled: true,
-                        fillColor: Colors.white.withValues(alpha: 0.06),
-                        border: OutlineInputBorder(
+                    const SizedBox(height: 10),
+                    if (provider == WhisperProvider.onDeviceTarteel)
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
                           borderRadius: BorderRadius.circular(14),
-                          borderSide: BorderSide.none,
+                          color: Sami3aColors.emerald.withValues(alpha: 0.14),
+                          border: Border.all(
+                            color: Sami3aColors.emerald.withValues(alpha: 0.4),
+                          ),
+                        ),
+                        child: const Text(
+                          'Prêt à l\'emploi sans clé API ! Télécharge le modèle Tarteel Whisper Coran quantifié une seule fois dans le navigateur, puis fonctionne localement (micro & fichiers audio).',
+                          style: TextStyle(color: Colors.white, fontSize: 12, height: 1.4),
                         ),
                       ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text(
+                        'Filtre bruit ambiant (Mosquée / Voiture / TV)',
+                        style: TextStyle(color: Colors.white, fontSize: 13.5),
+                      ),
+                      subtitle: const Text(
+                        'Filtre passe-bande vocal 120 Hz – 3,8 kHz + normalisation',
+                        style: TextStyle(color: Colors.white54, fontSize: 11),
+                      ),
+                      value: _applyAmbientNoiseFilter,
+                      activeThumbColor: Sami3aColors.emerald,
+                      onChanged: (v) {
+                        setState(() => _applyAmbientNoiseFilter = v);
+                        setModalState(() {});
+                      },
                     ),
+                    if (provider != WhisperProvider.onDeviceTarteel) ...[
+                      const SizedBox(height: 8),
+                      TextField(
+                        controller: apiKeyCtrl,
+                        obscureText: true,
+                        style: const TextStyle(color: Colors.white),
+                        decoration: InputDecoration(
+                          labelText: provider == WhisperProvider.huggingfaceTarteel
+                              ? 'Token Hugging Face (hf_...)'
+                              : provider == WhisperProvider.openaiWhisper
+                                  ? 'Clé API OpenAI (sk-...)'
+                                  : 'Bearer Token (optionnel)',
+                          labelStyle: const TextStyle(color: Colors.white60, fontSize: 13),
+                          filled: true,
+                          fillColor: Colors.white.withValues(alpha: 0.06),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(14),
+                            borderSide: BorderSide.none,
+                          ),
+                        ),
+                      ),
+                    ],
                     if (provider == WhisperProvider.customServer) ...[
                       const SizedBox(height: 10),
                       TextField(
@@ -1315,19 +1374,40 @@ class _Sami3aTabState extends State<Sami3aTab> with TickerProviderStateMixin {
                     ),
                     const SizedBox(height: 5),
                     Text(
-                      _isAutoMode
-                          ? 'Écoute continue · chaque verset détecté est enregistré'
-                          : _isWhisperRecording
-                              ? 'Touchez l\'orbe pour envoyer immédiatement'
-                              : _isListening
-                                  ? 'Récitez ou faites écouter un verset du Coran'
-                                  : 'Appui long pour Auto-Sami3a · 100 % hors-ligne',
+                      _isAnalyzingAudio
+                          ? (_whisperStatusText.isNotEmpty
+                              ? _whisperStatusText
+                              : 'Analyse Whisper Coran IA en cours…')
+                          : _isAutoMode
+                              ? 'Écoute continue · chaque verset détecté est enregistré'
+                              : _isWhisperRecording
+                                  ? 'Touchez l\'orbe pour envoyer immédiatement'
+                                  : _isListening
+                                      ? 'Récitez ou faites écouter un verset du Coran'
+                                      : (_repo.detectionMode == DetectionMode.whisperQuranAi
+                                          ? 'Whisper Coran IA prêt · sans clé API · filtre vocal actif'
+                                          : 'Appui long pour Auto-Sami3a · 100 % hors-ligne'),
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         color: Colors.white.withValues(alpha: 0.65),
                         fontSize: 13,
                       ),
                     ),
+                    if (_isAnalyzingAudio) ...[
+                      const SizedBox(height: 10),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 44),
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(6),
+                          child: LinearProgressIndicator(
+                            value: _whisperProgress > 0.05 ? _whisperProgress : null,
+                            minHeight: 5,
+                            backgroundColor: Colors.white12,
+                            color: Sami3aColors.shazamCyan,
+                          ),
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),

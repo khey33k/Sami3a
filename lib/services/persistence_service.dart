@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../data/spiritual_playlists.dart';
 import '../models/quran_models.dart';
+import 'offline_audio_cache.dart';
 
 /// Persists Sami3a history, favorites, last read verse, Academy stats,
 /// reader settings, and Whisper/Reciter AI configuration across sessions.
@@ -14,12 +16,16 @@ class PersistenceService {
   static const _kReaderFontSize = 'sami3a_reader_font_size';
   static const _kReaderShowPhonetic = 'sami3a_reader_phonetic';
   static const _kReaderShowFrench = 'sami3a_reader_french';
+  static const _kReaderShowTajwid = 'sami3a_reader_tajwid';
   static const _kReaderMushafMode = 'sami3a_reader_mushaf_mode';
   static const _kReaderThemeMode = 'sami3a_reader_theme_mode';
   static const _kReaderAudioEdition = 'sami3a_reader_audio_edition';
   static const _kFavoriteReciters = 'sami3a_fav_reciters_v1';
   static const _kFavoriteSurahs = 'sami3a_fav_surahs_v1';
   static const _kLastListened = 'sami3a_last_listened_v1';
+  static const _kUserPlaylists = 'sami3a_user_playlists_v1';
+  static const _kDownloadedSurahs = 'sami3a_offline_audio_v1';
+  static const _kKhatmaPlan = 'sami3a_khatma_plan_v1';
   static const _kDetectionMode = 'sami3a_detection_mode';
   static const _kWhisperProvider = 'sami3a_whisper_provider';
   static const _kWhisperApiKey = 'sami3a_whisper_api_key';
@@ -91,6 +97,7 @@ class PersistenceService {
     required double fontSize,
     required bool showPhonetic,
     required bool showFrench,
+    bool? showTajwid,
     bool? isMushafMode,
     ReaderThemeMode? themeMode,
     String? audioEdition,
@@ -99,6 +106,7 @@ class PersistenceService {
     await p?.setDouble(_kReaderFontSize, fontSize);
     await p?.setBool(_kReaderShowPhonetic, showPhonetic);
     await p?.setBool(_kReaderShowFrench, showFrench);
+    if (showTajwid != null) await p?.setBool(_kReaderShowTajwid, showTajwid);
     if (isMushafMode != null) await p?.setBool(_kReaderMushafMode, isMushafMode);
     if (themeMode != null) await p?.setInt(_kReaderThemeMode, themeMode.index);
     if (audioEdition != null) await p?.setString(_kReaderAudioEdition, audioEdition);
@@ -108,6 +116,7 @@ class PersistenceService {
     double fontSize,
     bool showPhonetic,
     bool showFrench,
+    bool showTajwid,
     bool isMushafMode,
     ReaderThemeMode themeMode,
     String audioEdition,
@@ -119,10 +128,73 @@ class PersistenceService {
       fontSize: p?.getDouble(_kReaderFontSize) ?? 28.0,
       showPhonetic: p?.getBool(_kReaderShowPhonetic) ?? true,
       showFrench: p?.getBool(_kReaderShowFrench) ?? true,
+      showTajwid: p?.getBool(_kReaderShowTajwid) ?? false,
       isMushafMode: p?.getBool(_kReaderMushafMode) ?? false,
       themeMode: ReaderThemeMode.values[themeIdx],
       audioEdition: p?.getString(_kReaderAudioEdition) ?? 'ar.alafasy',
     );
+  }
+
+  Future<void> saveUserPlaylists(List<SpiritualPlaylist> playlists) async {
+    final p = await _ensurePrefs();
+    await p?.setString(
+      _kUserPlaylists,
+      json.encode(playlists.map((e) => e.toJson()).toList()),
+    );
+  }
+
+  Future<List<SpiritualPlaylist>> loadUserPlaylists() async {
+    final p = await _ensurePrefs();
+    final raw = p?.getString(_kUserPlaylists);
+    if (raw == null || raw.isEmpty) return const [];
+    try {
+      final list = json.decode(raw) as List<dynamic>;
+      return list
+          .whereType<Map<String, dynamic>>()
+          .map(SpiritualPlaylist.fromUserJson)
+          .toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<void> saveDownloadedSurahs(List<DownloadedSurahEntry> entries) async {
+    final p = await _ensurePrefs();
+    await p?.setString(
+      _kDownloadedSurahs,
+      json.encode(entries.map((e) => e.toJson()).toList()),
+    );
+  }
+
+  Future<List<DownloadedSurahEntry>> loadDownloadedSurahs() async {
+    final p = await _ensurePrefs();
+    final raw = p?.getString(_kDownloadedSurahs);
+    if (raw == null || raw.isEmpty) return const [];
+    try {
+      final list = json.decode(raw) as List<dynamic>;
+      return list
+          .whereType<Map<String, dynamic>>()
+          .map(DownloadedSurahEntry.fromJson)
+          .toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<void> saveKhatmaPlan(KhatmaPlan plan) async {
+    final p = await _ensurePrefs();
+    await p?.setString(_kKhatmaPlan, json.encode(plan.toJson()));
+  }
+
+  Future<KhatmaPlan> loadKhatmaPlan() async {
+    final p = await _ensurePrefs();
+    final raw = p?.getString(_kKhatmaPlan);
+    if (raw == null || raw.isEmpty) return const KhatmaPlan();
+    try {
+      return KhatmaPlan.fromJson(json.decode(raw) as Map<String, dynamic>);
+    } catch (_) {
+      return const KhatmaPlan();
+    }
   }
 
   Future<void> saveFavoriteReciters(Set<int> ids) async {

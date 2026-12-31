@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import '../models/quran_models.dart';
+import 'on_device_whisper.dart';
 
 class WhisperTranscriptionResult {
   final String transcript;
@@ -35,12 +36,28 @@ class QuranWhisperService {
     required WhisperProvider provider,
     required String apiKey,
     String customServerUrl = '',
+    bool applyNoiseFilter = true,
+    void Function(double progress, String status)? onProgress,
   }) async {
     if (audioBytes.isEmpty) {
       throw Exception('Audio vide — veuillez réessayer.');
     }
 
     switch (provider) {
+      case WhisperProvider.onDeviceTarteel:
+        final text = await OnDeviceWhisperEngine.transcribeAudio(
+          audioBytes: audioBytes,
+          applyNoiseFilter: applyNoiseFilter,
+          onProgress: onProgress,
+        );
+        if (text.trim().isEmpty) {
+          throw Exception('Aucune récitation détectée dans cet extrait audio.');
+        }
+        return WhisperTranscriptionResult(
+          transcript: text.trim(),
+          providerLabel: 'Tarteel Whisper IA (Intégré)',
+        );
+
       case WhisperProvider.huggingfaceTarteel:
         if (apiKey.trim().isEmpty) {
           throw Exception(

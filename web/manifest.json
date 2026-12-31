@@ -1,12 +1,16 @@
 {
-    "name": "Sami3a",
+    "id": "/Sami3a/",
+    "name": "Sami3a — Coran & Reconnaissance",
     "short_name": "Sami3a",
     "start_url": ".",
+    "scope": ".",
     "display": "standalone",
+    "display_override": ["standalone", "minimal-ui"],
     "background_color": "#040914",
-    "theme_color": "#0088FF",
-    "description": "Sami3a — Reconnaissance instantanée des versets du Coran, lecture, écoute et académie.",
+    "theme_color": "#040914",
+    "description": "Sami3a — Reconnaissance instantanée des versets du Coran, lecture Mushaf & Tajwid, écoute synchronisée mot par mot (248 récitateurs) et académie.",
     "orientation": "portrait-primary",
+    "categories": ["education", "music", "books", "lifestyle"],
     "prefer_related_applications": false,
     "icons": [
         {
@@ -30,6 +34,26 @@
             "sizes": "512x512",
             "type": "image/png",
             "purpose": "maskable"
+        }
+    ],
+    "shortcuts": [
+        {
+            "name": "Identifier un verset",
+            "short_name": "Sami3a",
+            "url": ".",
+            "icons": [{ "src": "icons/Icon-192.png", "sizes": "192x192" }]
+        },
+        {
+            "name": "Lire le Coran",
+            "short_name": "Lire",
+            "url": ".",
+            "icons": [{ "src": "icons/Icon-192.png", "sizes": "192x192" }]
+        },
+        {
+            "name": "Écouter les récitateurs",
+            "short_name": "Écouter",
+            "url": ".",
+            "icons": [{ "src": "icons/Icon-192.png", "sizes": "192x192" }]
         }
     ]
 }

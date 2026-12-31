@@ -2,9 +2,13 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
+import '../data/spiritual_playlists.dart';
 import '../models/quran_models.dart';
+import 'offline_audio_cache.dart';
+import 'on_device_whisper.dart';
 import 'persistence_service.dart';
 import 'quran_detection_engine.dart';
+import 'surah_timing_service.dart';
 
 /// Verse details fetched on demand (French translation + phonetic transliteration).
 class AyahEnrichment {
@@ -45,18 +49,24 @@ class QuranRepository extends ChangeNotifier {
   double _readerFontSize = 28.0;
   bool _readerShowPhonetic = true;
   bool _readerShowFrench = true;
+  bool _readerShowTajwid = false;
   bool _readerMushafMode = false;
   ReaderThemeMode _readerThemeMode = ReaderThemeMode.shazamDark;
   String _readerAudioEdition = 'ar.alafasy';
 
-  // Favorites & Listen resume
+  // Favorites, Playlists, Offline Audio & Khatma
   Set<int> _favoriteReciterIds = {};
   Set<int> _favoriteSurahNumbers = {};
   ({int reciterId, String reciterName, int surahNumber, String surahName})? _lastListened;
+  List<SpiritualPlaylist> _userPlaylists = [];
+  List<DownloadedSurahEntry> _downloadedSurahs = [];
+  KhatmaPlan _khatmaPlan = const KhatmaPlan();
+  final OfflineAudioCacheBackend _offlineAudio = OfflineAudioCacheBackend();
+  final ValueNotifier<Map<String, double>> downloadProgressNotifier = ValueNotifier(const {});
 
-  // AI Detection / Whisper / Reciter configuration
+  // AI Detection / Whisper / Reciter configuration (zero-config on-device default!)
   DetectionMode _detectionMode = DetectionMode.hybridNative;
-  WhisperProvider _whisperProvider = WhisperProvider.huggingfaceTarteel;
+  WhisperProvider _whisperProvider = WhisperProvider.onDeviceTarteel;
   String _whisperApiKey = '';
   String _customWhisperUrl = '';
   String _reciterApiUrl = '';
@@ -73,6 +83,7 @@ class QuranRepository extends ChangeNotifier {
   double get readerFontSize => _readerFontSize;
   bool get readerShowPhonetic => _readerShowPhonetic;
   bool get readerShowFrench => _readerShowFrench;
+  bool get readerShowTajwid => _readerShowTajwid;
   bool get readerMushafMode => _readerMushafMode;
   ReaderThemeMode get readerThemeMode => _readerThemeMode;
   String get readerAudioEdition => _readerAudioEdition;
@@ -81,6 +92,19 @@ class QuranRepository extends ChangeNotifier {
   Set<int> get favoriteSurahNumbers => Set.unmodifiable(_favoriteSurahNumbers);
   ({int reciterId, String reciterName, int surahNumber, String surahName})? get lastListened =>
       _lastListened;
+  List<SpiritualPlaylist> get userPlaylists => List.unmodifiable(_userPlaylists);
+  List<DownloadedSurahEntry> get downloadedSurahs => List.unmodifiable(_downloadedSurahs);
+  KhatmaPlan get khatmaPlan => _khatmaPlan;
+
+  double get totalOfflineSizeMb =>
+      _downloadedSurahs.fold<int>(0, (s, e) => s + e.sizeBytes) / (1024 * 1024);
+
+  bool isSurahDownloaded(int moshafId, int surahNumber) =>
+      _downloadedSurahs.any((e) => e.moshafId == moshafId && e.surahNumber == surahNumber);
+
+  Future<String?> resolveOfflinePlayableUrl(String remoteUrl) async {
+    return _offlineAudio.resolveCachedPlayableUrl(remoteUrl);
+  }
 
   ReaderAudioReciter get currentReaderAudioReciter => kReaderAudioReciters.firstWhere(
         (r) => r.edition == _readerAudioEdition,
@@ -95,6 +119,8 @@ class QuranRepository extends ChangeNotifier {
 
   bool get isWhisperConfigured {
     switch (_whisperProvider) {
+      case WhisperProvider.onDeviceTarteel:
+        return OnDeviceWhisperEngine.isSupported;
       case WhisperProvider.huggingfaceTarteel:
       case WhisperProvider.openaiWhisper:
         return _whisperApiKey.trim().isNotEmpty;
@@ -181,18 +207,25 @@ class QuranRepository extends ChangeNotifier {
     final favReciters = await _persistence.loadFavoriteReciters();
     final favSurahs = await _persistence.loadFavoriteSurahs();
     final lastListen = await _persistence.loadLastListened();
+    final playlists = await _persistence.loadUserPlaylists();
+    final downloads = await _persistence.loadDownloadedSurahs();
+    final khatma = await _persistence.loadKhatmaPlan();
 
     _lastRead = last;
     _academyStats = stats;
     _readerFontSize = reader.fontSize;
     _readerShowPhonetic = reader.showPhonetic;
     _readerShowFrench = reader.showFrench;
+    _readerShowTajwid = reader.showTajwid;
     _readerMushafMode = reader.isMushafMode;
     _readerThemeMode = reader.themeMode;
     _readerAudioEdition = reader.audioEdition;
     _favoriteReciterIds = favReciters;
     _favoriteSurahNumbers = favSurahs;
     _lastListened = lastListen;
+    _userPlaylists = playlists;
+    _downloadedSurahs = downloads;
+    _khatmaPlan = khatma;
     _detectionMode = ai.detectionMode;
     _whisperProvider = ai.whisperProvider;
     _whisperApiKey = ai.apiKey;
@@ -602,6 +635,7 @@ class QuranRepository extends ChangeNotifier {
     double? fontSize,
     bool? showPhonetic,
     bool? showFrench,
+    bool? showTajwid,
     bool? isMushafMode,
     ReaderThemeMode? themeMode,
     String? audioEdition,
@@ -609,6 +643,7 @@ class QuranRepository extends ChangeNotifier {
     _readerFontSize = fontSize ?? _readerFontSize;
     _readerShowPhonetic = showPhonetic ?? _readerShowPhonetic;
     _readerShowFrench = showFrench ?? _readerShowFrench;
+    _readerShowTajwid = showTajwid ?? _readerShowTajwid;
     _readerMushafMode = isMushafMode ?? _readerMushafMode;
     _readerThemeMode = themeMode ?? _readerThemeMode;
     _readerAudioEdition = audioEdition ?? _readerAudioEdition;
@@ -616,10 +651,136 @@ class QuranRepository extends ChangeNotifier {
       fontSize: _readerFontSize,
       showPhonetic: _readerShowPhonetic,
       showFrench: _readerShowFrench,
+      showTajwid: _readerShowTajwid,
       isMushafMode: _readerMushafMode,
       themeMode: _readerThemeMode,
       audioEdition: _readerAudioEdition,
     );
+    notifyListeners();
+  }
+
+  // =========================================================================
+  // USER CUSTOM PLAYLISTS
+  // =========================================================================
+  Future<void> addUserPlaylist(SpiritualPlaylist playlist) async {
+    _userPlaylists = [playlist, ..._userPlaylists];
+    await _persistence.saveUserPlaylists(_userPlaylists);
+    notifyListeners();
+  }
+
+  Future<void> deleteUserPlaylist(String playlistId) async {
+    _userPlaylists = _userPlaylists.where((p) => p.id != playlistId).toList();
+    await _persistence.saveUserPlaylists(_userPlaylists);
+    notifyListeners();
+  }
+
+  // =========================================================================
+  // OFFLINE SURAH DOWNLOADS (CACHE STORAGE / AIRPLANE MODE)
+  // =========================================================================
+  Future<DownloadedSurahEntry> downloadSurahAudio({
+    required ReciterInfo reciter,
+    required ReciterMoshaf moshaf,
+    required SurahInfo surah,
+  }) async {
+    final key = '${moshaf.id}_${surah.number}';
+    final url = SurahTimingService.instance.resolvePreferredAudioUrl(
+      reciter: reciter,
+      moshaf: moshaf,
+      surahNumber: surah.number,
+    );
+
+    final nextMap = Map<String, double>.from(downloadProgressNotifier.value);
+    nextMap[key] = 0.05;
+    downloadProgressNotifier.value = nextMap;
+
+    try {
+      final sizeBytes = await _offlineAudio.downloadAndStore(
+        url,
+        onProgress: (p) {
+          final m = Map<String, double>.from(downloadProgressNotifier.value);
+          m[key] = p;
+          downloadProgressNotifier.value = m;
+        },
+      );
+
+      final entry = DownloadedSurahEntry(
+        reciterId: reciter.id,
+        moshafId: moshaf.id,
+        surahNumber: surah.number,
+        reciterName: reciter.name,
+        surahName: surah.englishName,
+        url: url,
+        sizeBytes: sizeBytes,
+        downloadedAtMs: DateTime.now().millisecondsSinceEpoch,
+      );
+
+      _downloadedSurahs = [
+        entry,
+        ..._downloadedSurahs.where((e) => e.cacheKey != key),
+      ];
+      await _persistence.saveDownloadedSurahs(_downloadedSurahs);
+      notifyListeners();
+      return entry;
+    } finally {
+      final doneMap = Map<String, double>.from(downloadProgressNotifier.value);
+      doneMap.remove(key);
+      downloadProgressNotifier.value = doneMap;
+    }
+  }
+
+  Future<void> removeDownloadedSurah(DownloadedSurahEntry entry) async {
+    await _offlineAudio.removeCached(entry.url);
+    _downloadedSurahs =
+        _downloadedSurahs.where((e) => e.cacheKey != entry.cacheKey).toList();
+    await _persistence.saveDownloadedSurahs(_downloadedSurahs);
+    notifyListeners();
+  }
+
+  Future<void> clearAllOfflineAudio() async {
+    await _offlineAudio.clearAll();
+    _downloadedSurahs = [];
+    await _persistence.saveDownloadedSurahs(_downloadedSurahs);
+    notifyListeners();
+  }
+
+  // =========================================================================
+  // KHATMA READING PLAN (604 MADINA MUSHAF PAGES)
+  // =========================================================================
+  Future<void> startKhatmaPlan(int targetDays) async {
+    _khatmaPlan = KhatmaPlan(
+      isActive: true,
+      targetDays: targetDays.clamp(7, 365),
+      completedPages: _khatmaPlan.completedPages,
+      startEpochMs: _khatmaPlan.startEpochMs > 0
+          ? _khatmaPlan.startEpochMs
+          : DateTime.now().millisecondsSinceEpoch,
+    );
+    await _persistence.saveKhatmaPlan(_khatmaPlan);
+    notifyListeners();
+  }
+
+  Future<void> markKhatmaPageRead(int pageNumber, {bool completed = true}) async {
+    final p = pageNumber.clamp(1, KhatmaPlan.totalPages);
+    final updated = {..._khatmaPlan.completedPages};
+    if (completed) {
+      updated.add(p);
+    } else {
+      updated.remove(p);
+    }
+    _khatmaPlan = _khatmaPlan.copyWith(
+      isActive: true,
+      completedPages: updated,
+      startEpochMs: _khatmaPlan.startEpochMs > 0
+          ? _khatmaPlan.startEpochMs
+          : DateTime.now().millisecondsSinceEpoch,
+    );
+    await _persistence.saveKhatmaPlan(_khatmaPlan);
+    notifyListeners();
+  }
+
+  Future<void> resetKhatmaPlan() async {
+    _khatmaPlan = const KhatmaPlan();
+    await _persistence.saveKhatmaPlan(_khatmaPlan);
     notifyListeners();
   }
 
