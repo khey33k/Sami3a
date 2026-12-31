@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../services/audio_player_controller.dart';
+import '../services/ics_calendar_exporter.dart';
 import '../services/location_and_mosque_service.dart';
 import '../services/prayer_times_calculator.dart';
 import '../theme/sami3a_theme.dart';
@@ -33,9 +34,28 @@ class _PrayersTabState extends State<PrayersTab> {
   /// Inside Prières (0): 0 = Cadran 24h, 1 = Liste, 2 = Calendrier mensuel
   int _prayerSubView = 0;
 
+  /// Active month displayed in the full monthly calendar sub-view.
+  late DateTime _calendarMonth;
+
+  static const List<String> _fullMonthsFr = [
+    'Janvier',
+    'Février',
+    'Mars',
+    'Avril',
+    'Mai',
+    'Juin',
+    'Juillet',
+    'Août',
+    'Septembre',
+    'Octobre',
+    'Novembre',
+    'Décembre',
+  ];
+
   @override
   void initState() {
     super.initState();
+    _calendarMonth = DateTime(_now.year, _now.month, 1);
     _ctrl.init();
     _clockTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted) setState(() => _now = DateTime.now());
@@ -46,6 +66,349 @@ class _PrayersTabState extends State<PrayersTab> {
   void dispose() {
     _clockTimer?.cancel();
     super.dispose();
+  }
+
+  void _openIosCalendarExportSheet({DateTime? focusMonth}) {
+    final targetMonth = focusMonth ?? _calendarMonth;
+    final daysInTargetMonth =
+        DateTime(targetMonth.year, targetMonth.month + 1, 0).day;
+    final monthName =
+        '${_fullMonthsFr[targetMonth.month - 1]} ${targetMonth.year}';
+
+    // Range mode: 'month', '7', '30', '90'
+    String rangeMode = focusMonth != null ? 'month' : '30';
+    final selectedPrayers = <PrayerKind>{
+      PrayerKind.fajr,
+      PrayerKind.dhuhr,
+      PrayerKind.asr,
+      PrayerKind.maghrib,
+      PrayerKind.isha,
+    };
+    bool includeImsak = false;
+    int? alarmMinutes = 0;
+    bool exporting = false;
+
+    PrayerIcsExportOptions buildOptions() {
+      final DateTime start;
+      final int days;
+      if (rangeMode == 'month') {
+        start = DateTime(targetMonth.year, targetMonth.month, 1);
+        days = daysInTargetMonth;
+      } else {
+        start = DateTime(_now.year, _now.month, _now.day);
+        days = int.parse(rangeMode);
+      }
+      final m = _ctrl.selectedMosque;
+      return PrayerIcsExportOptions(
+        startDate: start,
+        daysCount: days,
+        includedPrayers: selectedPrayers,
+        includeImsak: includeImsak,
+        alarmMinutesBefore: alarmMinutes,
+        locationLabel: m != null && m.city.isNotEmpty ? m.city : _ctrl.cityLabel,
+        mosqueName: m?.name,
+        mosqueAddress: m?.address,
+        iqamaOffsets: m?.iqamaOffsets ?? const {},
+        method: _ctrl.method,
+        hanafiAsr: _ctrl.hanafiAsr,
+        latitude: m?.latitude ?? _ctrl.latitude,
+        longitude: m?.longitude ?? _ctrl.longitude,
+      );
+    }
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Sami3aColors.bgNavy,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          final opts = buildOptions();
+          final totalEvents = PrayerIcsGenerator.countEvents(opts);
+
+          Future<void> triggerExport({required bool preferNativeShare}) async {
+            if (totalEvents == 0) return;
+            final messenger = ScaffoldMessenger.of(context);
+            setModalState(() => exporting = true);
+            HapticFeedback.mediumImpact();
+            try {
+              final ics = PrayerIcsGenerator.generate(opts);
+              final mStr =
+                  opts.startDate.month.toString().padLeft(2, '0');
+              final slug = (_ctrl.selectedMosque?.name ?? _ctrl.cityLabel)
+                  .toLowerCase()
+                  .replaceAll(RegExp(r'[^a-z0-9]+'), '_')
+                  .replaceAll(RegExp(r'^_|_$'), '');
+              final filename =
+                  'sami3a_prieres_${slug.isEmpty ? 'calendrier' : slug}_${opts.startDate.year}$mStr.ics';
+              final msg = await exportIcsToCalendar(
+                ics,
+                filename,
+                preferNativeShare: preferNativeShare,
+              );
+              if (ctx.mounted) Navigator.pop(ctx);
+              messenger.showSnackBar(SnackBar(content: Text(msg)));
+            } finally {
+              if (ctx.mounted) setModalState(() => exporting = false);
+            }
+          }
+
+          return SafeArea(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 40,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: Colors.white24,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      Container(
+                        width: 42,
+                        height: 42,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(13),
+                          gradient: const LinearGradient(
+                            colors: [
+                              Sami3aColors.shazamBlueBright,
+                              Color(0xFF5D34EC),
+                            ],
+                          ),
+                        ),
+                        child: const Icon(Icons.event_available_rounded,
+                            color: Colors.white, size: 22),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'Exporter vers Calendrier iOS',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 18,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            Text(
+                              '${_ctrl.selectedMosque?.name ?? _ctrl.cityLabel} · ${_ctrl.method.shortLabel}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Sami3aColors.shazamCyan,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 9),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(14),
+                      color: Colors.white.withValues(alpha: 0.06),
+                      border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.1)),
+                    ),
+                    child: const Text(
+                      'Génère un fichier Apple iCalendar (.ics) compatible iPhone, iPad & Mac avec rappels natifs et mise à jour sans doublon.',
+                      style: TextStyle(
+                        color: Colors.white70,
+                        fontSize: 12,
+                        height: 1.38,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+
+                  // Period selection
+                  const Text(
+                    'PÉRIODE À EXPORTER',
+                    style: TextStyle(
+                      color: Sami3aColors.gold,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 1.2,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      ChoiceChip(
+                        label: Text('$monthName ($daysInTargetMonth j)'),
+                        selected: rangeMode == 'month',
+                        onSelected: (_) =>
+                            setModalState(() => rangeMode = 'month'),
+                      ),
+                      ChoiceChip(
+                        label: const Text('7 jours'),
+                        selected: rangeMode == '7',
+                        onSelected: (_) =>
+                            setModalState(() => rangeMode = '7'),
+                      ),
+                      ChoiceChip(
+                        label: const Text('30 jours'),
+                        selected: rangeMode == '30',
+                        onSelected: (_) =>
+                            setModalState(() => rangeMode = '30'),
+                      ),
+                      ChoiceChip(
+                        label: const Text('90 jours'),
+                        selected: rangeMode == '90',
+                        onSelected: (_) =>
+                            setModalState(() => rangeMode = '90'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+
+                  // Prayers selection
+                  const Text(
+                    'PRIÈRES INCLUSES',
+                    style: TextStyle(
+                      color: Sami3aColors.shazamCyan,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 1.2,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 7,
+                    runSpacing: 6,
+                    children: [
+                      for (final k in PrayerKind.values)
+                        FilterChip(
+                          label: Text(k.labelFr),
+                          selected: selectedPrayers.contains(k),
+                          onSelected: (v) {
+                            setModalState(() {
+                              if (v) {
+                                selectedPrayers.add(k);
+                              } else if (selectedPrayers.length > 1 ||
+                                  includeImsak) {
+                                selectedPrayers.remove(k);
+                              }
+                            });
+                          },
+                        ),
+                      FilterChip(
+                        label: const Text('Imsak'),
+                        selected: includeImsak,
+                        onSelected: (v) =>
+                            setModalState(() => includeImsak = v),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+
+                  // Native iOS Calendar VALARM reminder
+                  const Text(
+                    'RAPPEL NATIF CALENDRIER iOS',
+                    style: TextStyle(
+                      color: Sami3aColors.emerald,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 1.2,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 7,
+                    runSpacing: 6,
+                    children: [
+                      for (final opt in const [
+                        (0, "À l'heure"),
+                        (5, '5 min avant'),
+                        (10, '10 min avant'),
+                        (15, '15 min avant'),
+                        (null, 'Aucun'),
+                      ])
+                        ChoiceChip(
+                          label: Text(opt.$2),
+                          selected: alarmMinutes == opt.$1,
+                          onSelected: (_) =>
+                              setModalState(() => alarmMinutes = opt.$1),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 18),
+
+                  // Primary iOS Calendar direct export button
+                  ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Sami3aColors.shazamBlue,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                    ),
+                    onPressed: exporting
+                        ? null
+                        : () => triggerExport(preferNativeShare: false),
+                    icon: exporting
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                                color: Colors.white, strokeWidth: 2),
+                          )
+                        : const Icon(Icons.calendar_month_rounded, size: 20),
+                    label: Text(
+                      'Ajouter au Calendrier iOS ($totalEvents événements · .ics)',
+                      style: const TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+
+                  // Secondary native iOS Share Sheet button (ideal for standalone Home-Screen PWA)
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Sami3aColors.shazamCyan,
+                      side: BorderSide(
+                          color: Sami3aColors.shazamCyan.withValues(alpha: 0.45)),
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                    ),
+                    onPressed: exporting
+                        ? null
+                        : () => triggerExport(preferNativeShare: true),
+                    icon: const Icon(Icons.ios_share_rounded, size: 18),
+                    label: const Text(
+                      'Partager le fichier .ics (AirDrop / iOS)',
+                      style: TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
   }
 
   void _openCityAndMethodSheet() {
@@ -394,6 +757,23 @@ class _PrayersTabState extends State<PrayersTab> {
               style: IconButton.styleFrom(
                 backgroundColor: Colors.white.withValues(alpha: 0.10),
               ),
+              tooltip: 'Exporter vers Calendrier iOS (.ics)',
+              icon: const Icon(
+                Icons.event_available_rounded,
+                color: Sami3aColors.shazamCyan,
+                size: 20,
+              ),
+              onPressed: () {
+                HapticFeedback.selectionClick();
+                _openIosCalendarExportSheet();
+              },
+            ),
+            const SizedBox(width: 6),
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              style: IconButton.styleFrom(
+                backgroundColor: Colors.white.withValues(alpha: 0.10),
+              ),
               tooltip: 'Rappels Adhan',
               icon: Icon(
                 _ctrl.prayerAlerts[next.kind] == true
@@ -687,119 +1067,259 @@ class _PrayersTabState extends State<PrayersTab> {
   }
 
   Widget _buildMonthlyCalendarView() {
+    final daysInMonth =
+        DateTime(_calendarMonth.year, _calendarMonth.month + 1, 0).day;
     final days = List.generate(
-      14,
-      (i) => DateTime(_now.year, _now.month, _now.day).add(Duration(days: i)),
+      daysInMonth,
+      (i) => DateTime(_calendarMonth.year, _calendarMonth.month, i + 1),
+    );
+    final monthLabel =
+        '${_fullMonthsFr[_calendarMonth.month - 1]} ${_calendarMonth.year}';
+    final midHijri = PrayerTimesCalculator.gregorianToHijri(
+      DateTime(_calendarMonth.year, _calendarMonth.month, 15),
     );
 
-    return GlassCard(
-      margin: EdgeInsets.zero,
-      padding: const EdgeInsets.all(14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const Row(
-            children: [
-              Expanded(
-                flex: 2,
-                child: Text('Jour',
-                    style: TextStyle(
-                        color: Sami3aColors.gold,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w800)),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Prominent iOS Calendar Export Banner Card
+        AppleTapScale(
+          pressedScale: 0.97,
+          haptic: true,
+          onTap: () => _openIosCalendarExportSheet(focusMonth: _calendarMonth),
+          child: Container(
+            margin: const EdgeInsets.only(bottom: 12),
+            padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 13),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(20),
+              gradient: const LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [Color(0xFF0077FF), Color(0xFF5D34EC)],
               ),
-              Expanded(
-                  child: Text('Fajr',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                          color: Colors.white60,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700))),
-              Expanded(
-                  child: Text('Duhr',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                          color: Colors.white60,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700))),
-              Expanded(
-                  child: Text('Asr',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                          color: Colors.white60,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700))),
-              Expanded(
-                  child: Text('Magh.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                          color: Colors.white60,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700))),
-              Expanded(
-                  child: Text('Isha',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                          color: Colors.white60,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700))),
-            ],
-          ),
-          const Divider(color: Colors.white12, height: 14),
-          for (int i = 0; i < days.length; i++)
-            Builder(
-              builder: (_) {
-                final d = days[i];
-                final s = _ctrl.scheduleFor(d);
-                final isToday = i == 0;
-                return Container(
-                  padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.25)),
+              boxShadow: [
+                BoxShadow(
+                  color: Sami3aColors.shazamBlue.withValues(alpha: 0.34),
+                  blurRadius: 18,
+                  offset: const Offset(0, 6),
+                ),
+              ],
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 40,
+                  height: 40,
                   decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(8),
-                    color: isToday
-                        ? Sami3aColors.shazamBlue.withValues(alpha: 0.22)
-                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(12),
+                    color: Colors.white.withValues(alpha: 0.18),
                   ),
-                  child: Row(
+                  child: const Icon(Icons.event_available_rounded,
+                      color: Colors.white, size: 22),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Expanded(
-                        flex: 2,
-                        child: Text(
-                          PrayerTimesCalculator.formatGregorianFr(d),
-                          style: TextStyle(
-                            color: isToday ? Sami3aColors.shazamCyan : Colors.white,
-                            fontSize: 11.5,
-                            fontWeight:
-                                isToday ? FontWeight.w800 : FontWeight.w600,
-                          ),
+                      const Text(
+                        'Exporter vers Calendrier iOS',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w900,
                         ),
                       ),
-                      for (final k in const [
-                        PrayerKind.fajr,
-                        PrayerKind.dhuhr,
-                        PrayerKind.asr,
-                        PrayerKind.maghrib,
-                        PrayerKind.isha,
-                      ])
-                        Expanded(
-                          child: Text(
-                            PrayerTimesCalculator.formatHm(s.timeFor(k)),
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              color: isToday ? Colors.white : Colors.white70,
-                              fontSize: 11,
-                              fontWeight:
-                                  isToday ? FontWeight.w800 : FontWeight.w500,
-                            ),
-                          ),
+                      Text(
+                        'Importer $monthLabel (.ics) avec alertes Apple',
+                        style: const TextStyle(
+                          color: Color(0xD9FFFFFF),
+                          fontSize: 11.5,
                         ),
+                      ),
                     ],
                   ),
-                );
-              },
+                ),
+                const Icon(Icons.ios_share_rounded, color: Colors.white, size: 20),
+              ],
             ),
-        ],
-      ),
+          ),
+        ),
+
+        // Month Navigation Header + Full Monthly Table
+        GlassCard(
+          margin: EdgeInsets.zero,
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () {
+                      HapticFeedback.selectionClick();
+                      setState(() {
+                        _calendarMonth = DateTime(
+                            _calendarMonth.year, _calendarMonth.month - 1, 1);
+                      });
+                    },
+                    icon: const Icon(Icons.chevron_left_rounded,
+                        color: Colors.white),
+                  ),
+                  Expanded(
+                    child: Column(
+                      children: [
+                        Text(
+                          monthLabel,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        Text(
+                          '${midHijri.monthNameFr} ${midHijri.year}',
+                          style: const TextStyle(
+                            color: Sami3aColors.goldSoft,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () {
+                      HapticFeedback.selectionClick();
+                      setState(() {
+                        _calendarMonth = DateTime(
+                            _calendarMonth.year, _calendarMonth.month + 1, 1);
+                      });
+                    },
+                    icon: const Icon(Icons.chevron_right_rounded,
+                        color: Colors.white),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              const Row(
+                children: [
+                  Expanded(
+                    flex: 2,
+                    child: Text('Jour',
+                        style: TextStyle(
+                            color: Sami3aColors.gold,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800)),
+                  ),
+                  Expanded(
+                      child: Text('Fajr',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                              color: Colors.white60,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700))),
+                  Expanded(
+                      child: Text('Duhr',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                              color: Colors.white60,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700))),
+                  Expanded(
+                      child: Text('Asr',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                              color: Colors.white60,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700))),
+                  Expanded(
+                      child: Text('Magh.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                              color: Colors.white60,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700))),
+                  Expanded(
+                      child: Text('Isha',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                              color: Colors.white60,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700))),
+                ],
+              ),
+              const Divider(color: Colors.white12, height: 14),
+              for (final d in days)
+                Builder(
+                  builder: (_) {
+                    final s = _ctrl.scheduleFor(d);
+                    final isToday = d.year == _now.year &&
+                        d.month == _now.month &&
+                        d.day == _now.day;
+                    final isFriday = d.weekday == DateTime.friday;
+                    return Container(
+                      padding:
+                          const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(8),
+                        color: isToday
+                            ? Sami3aColors.shazamBlue.withValues(alpha: 0.28)
+                            : (isFriday
+                                ? Sami3aColors.gold.withValues(alpha: 0.08)
+                                : Colors.transparent),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            flex: 2,
+                            child: Text(
+                              PrayerTimesCalculator.formatGregorianFr(d),
+                              style: TextStyle(
+                                color: isToday
+                                    ? Sami3aColors.shazamCyan
+                                    : (isFriday
+                                        ? Sami3aColors.goldSoft
+                                        : Colors.white),
+                                fontSize: 11.5,
+                                fontWeight: isToday || isFriday
+                                    ? FontWeight.w800
+                                    : FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                          for (final k in const [
+                            PrayerKind.fajr,
+                            PrayerKind.dhuhr,
+                            PrayerKind.asr,
+                            PrayerKind.maghrib,
+                            PrayerKind.isha,
+                          ])
+                            Expanded(
+                              child: Text(
+                                PrayerTimesCalculator.formatHm(s.timeFor(k)),
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  color: isToday ? Colors.white : Colors.white70,
+                                  fontSize: 11,
+                                  fontWeight: isToday
+                                      ? FontWeight.w800
+                                      : FontWeight.w500,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }
