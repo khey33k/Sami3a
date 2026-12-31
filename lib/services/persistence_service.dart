@@ -14,6 +14,12 @@ class PersistenceService {
   static const _kReaderFontSize = 'sami3a_reader_font_size';
   static const _kReaderShowPhonetic = 'sami3a_reader_phonetic';
   static const _kReaderShowFrench = 'sami3a_reader_french';
+  static const _kReaderMushafMode = 'sami3a_reader_mushaf_mode';
+  static const _kReaderThemeMode = 'sami3a_reader_theme_mode';
+  static const _kReaderAudioEdition = 'sami3a_reader_audio_edition';
+  static const _kFavoriteReciters = 'sami3a_fav_reciters_v1';
+  static const _kFavoriteSurahs = 'sami3a_fav_surahs_v1';
+  static const _kLastListened = 'sami3a_last_listened_v1';
   static const _kDetectionMode = 'sami3a_detection_mode';
   static const _kWhisperProvider = 'sami3a_whisper_provider';
   static const _kWhisperApiKey = 'sami3a_whisper_api_key';
@@ -85,20 +91,96 @@ class PersistenceService {
     required double fontSize,
     required bool showPhonetic,
     required bool showFrench,
+    bool? isMushafMode,
+    ReaderThemeMode? themeMode,
+    String? audioEdition,
   }) async {
     final p = await _ensurePrefs();
     await p?.setDouble(_kReaderFontSize, fontSize);
     await p?.setBool(_kReaderShowPhonetic, showPhonetic);
     await p?.setBool(_kReaderShowFrench, showFrench);
+    if (isMushafMode != null) await p?.setBool(_kReaderMushafMode, isMushafMode);
+    if (themeMode != null) await p?.setInt(_kReaderThemeMode, themeMode.index);
+    if (audioEdition != null) await p?.setString(_kReaderAudioEdition, audioEdition);
   }
 
-  Future<({double fontSize, bool showPhonetic, bool showFrench})> loadReaderPrefs() async {
+  Future<({
+    double fontSize,
+    bool showPhonetic,
+    bool showFrench,
+    bool isMushafMode,
+    ReaderThemeMode themeMode,
+    String audioEdition,
+  })> loadReaderPrefs() async {
     final p = await _ensurePrefs();
+    final themeIdx =
+        (p?.getInt(_kReaderThemeMode) ?? 0).clamp(0, ReaderThemeMode.values.length - 1);
     return (
       fontSize: p?.getDouble(_kReaderFontSize) ?? 28.0,
       showPhonetic: p?.getBool(_kReaderShowPhonetic) ?? true,
       showFrench: p?.getBool(_kReaderShowFrench) ?? true,
+      isMushafMode: p?.getBool(_kReaderMushafMode) ?? false,
+      themeMode: ReaderThemeMode.values[themeIdx],
+      audioEdition: p?.getString(_kReaderAudioEdition) ?? 'ar.alafasy',
     );
+  }
+
+  Future<void> saveFavoriteReciters(Set<int> ids) async {
+    final p = await _ensurePrefs();
+    await p?.setStringList(_kFavoriteReciters, ids.map((e) => '$e').toList());
+  }
+
+  Future<Set<int>> loadFavoriteReciters() async {
+    final p = await _ensurePrefs();
+    final list = p?.getStringList(_kFavoriteReciters) ?? const [];
+    return list.map(int.tryParse).whereType<int>().toSet();
+  }
+
+  Future<void> saveFavoriteSurahs(Set<int> surahNumbers) async {
+    final p = await _ensurePrefs();
+    await p?.setStringList(_kFavoriteSurahs, surahNumbers.map((e) => '$e').toList());
+  }
+
+  Future<Set<int>> loadFavoriteSurahs() async {
+    final p = await _ensurePrefs();
+    final list = p?.getStringList(_kFavoriteSurahs) ?? const [];
+    return list.map(int.tryParse).whereType<int>().toSet();
+  }
+
+  Future<void> saveLastListened({
+    required int reciterId,
+    required String reciterName,
+    required int surahNumber,
+    required String surahName,
+  }) async {
+    final p = await _ensurePrefs();
+    await p?.setString(
+      _kLastListened,
+      json.encode({
+        'rid': reciterId,
+        'rname': reciterName,
+        'sn': surahNumber,
+        'sname': surahName,
+      }),
+    );
+  }
+
+  Future<({int reciterId, String reciterName, int surahNumber, String surahName})?>
+      loadLastListened() async {
+    final p = await _ensurePrefs();
+    final raw = p?.getString(_kLastListened);
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final m = json.decode(raw) as Map<String, dynamic>;
+      return (
+        reciterId: (m['rid'] as num).toInt(),
+        reciterName: (m['rname'] as String?) ?? '',
+        surahNumber: (m['sn'] as num).toInt(),
+        surahName: (m['sname'] as String?) ?? '',
+      );
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<void> saveAiConfig({

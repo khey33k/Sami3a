@@ -215,30 +215,175 @@ class RecognitionHistoryItem {
       };
 }
 
+class ReciterMoshaf {
+  final int id;
+  final String name;
+  final String serverUrl;
+  final int surahTotal;
+  final List<int> availableSurahs;
+
+  const ReciterMoshaf({
+    required this.id,
+    required this.name,
+    required this.serverUrl,
+    required this.surahTotal,
+    required this.availableSurahs,
+  });
+
+  bool get isComplete => surahTotal >= 114;
+  bool get isWarsh => name.toLowerCase().contains('warsh');
+  bool get isHafs => name.toLowerCase().contains('hafs');
+  bool get isMujawwad =>
+      name.toLowerCase().contains('mujawwad') || name.toLowerCase().contains('modjaouad');
+  bool get isQalun =>
+      name.toLowerCase().contains('qalun') || name.toLowerCase().contains('qaloon');
+
+  String surahAudioUrl(int surahNumber) {
+    final base = serverUrl.endsWith('/') ? serverUrl : '$serverUrl/';
+    final padded = surahNumber.toString().padLeft(3, '0');
+    return '$base$padded.mp3';
+  }
+
+  factory ReciterMoshaf.fromCompactJson(Map<String, dynamic> j) {
+    final list = ((j['s'] as List<dynamic>?) ?? const [])
+        .map((e) => (e as num).toInt())
+        .toList();
+    return ReciterMoshaf(
+      id: (j['id'] as num?)?.toInt() ?? 0,
+      name: (j['name'] as String?) ?? 'Hafs',
+      serverUrl: (j['srv'] as String?) ?? '',
+      surahTotal: (j['cnt'] as num?)?.toInt() ?? list.length,
+      availableSurahs: list,
+    );
+  }
+}
+
 class ReciterInfo {
+  final int id;
   final String key;
   final String name;
+  final String nameArabic;
   final String style;
   final String server;
+  final List<ReciterMoshaf> moshafs;
   final double typicalWpm; // average words per minute
   final double typicalDynamicRange; // 0..1 expressive variance
   final double typicalPauseRatio; // 0..1 silence/breath ratio
 
   const ReciterInfo({
+    this.id = 0,
     required this.key,
     required this.name,
+    this.nameArabic = '',
     required this.style,
     required this.server,
+    this.moshafs = const [],
     this.typicalWpm = 72,
     this.typicalDynamicRange = 0.5,
     this.typicalPauseRatio = 0.25,
   });
 
-  String surahAudioUrl(int surahNumber) {
-    final padded = surahNumber.toString().padLeft(3, '0');
-    return 'https://server$server.mp3quran.net/$key/$padded.mp3';
+  ReciterMoshaf get primaryMoshaf {
+    if (moshafs.isNotEmpty) return moshafs.first;
+    final base = server.startsWith('http')
+        ? (server.endsWith('/') ? server : '$server/')
+        : 'https://server$server.mp3quran.net/$key/';
+    return ReciterMoshaf(
+      id: id,
+      name: style,
+      serverUrl: base,
+      surahTotal: 114,
+      availableSurahs: List<int>.generate(114, (i) => i + 1),
+    );
+  }
+
+  int get maxSurahCount {
+    if (moshafs.isEmpty) return 114;
+    return moshafs.map((m) => m.surahTotal).reduce((a, b) => a > b ? a : b);
+  }
+
+  bool get hasWarsh => moshafs.any((m) => m.isWarsh);
+  bool get hasHafs => moshafs.isEmpty || moshafs.any((m) => m.isHafs);
+  bool get hasMujawwad => moshafs.any((m) => m.isMujawwad);
+  bool get hasCompleteQuran => maxSurahCount >= 114;
+
+  String surahAudioUrl(int surahNumber, {ReciterMoshaf? moshaf}) {
+    final target = moshaf ?? primaryMoshaf;
+    return target.surahAudioUrl(surahNumber);
+  }
+
+  factory ReciterInfo.fromCompactJson(Map<String, dynamic> j) {
+    final mList = ((j['m'] as List<dynamic>?) ?? const [])
+        .map((e) => ReciterMoshaf.fromCompactJson(e as Map<String, dynamic>))
+        .where((m) => m.serverUrl.isNotEmpty)
+        .toList();
+    final id = (j['id'] as num?)?.toInt() ?? 0;
+    final first = mList.isNotEmpty ? mList.first : null;
+    return ReciterInfo(
+      id: id,
+      key: 'mp3q_$id',
+      name: (j['name'] as String?) ?? '',
+      nameArabic: (j['ar'] as String?) ?? '',
+      style: first?.name ?? 'Hafs',
+      server: first?.serverUrl ?? '',
+      moshafs: mList,
+    );
   }
 }
+
+enum ReaderThemeMode {
+  shazamDark,
+  oledBlack,
+  sepiaParchment,
+}
+
+class ReaderAudioReciter {
+  final String edition;
+  final String name;
+  final String shortName;
+
+  const ReaderAudioReciter({
+    required this.edition,
+    required this.name,
+    required this.shortName,
+  });
+
+  String ayahAudioUrl(int globalAyahNumber) =>
+      'https://cdn.islamic.network/quran/audio/128/$edition/$globalAyahNumber.mp3';
+}
+
+const List<ReaderAudioReciter> kReaderAudioReciters = [
+  ReaderAudioReciter(
+    edition: 'ar.alafasy',
+    name: 'Mishary Rashid Alafasy',
+    shortName: 'Alafasy',
+  ),
+  ReaderAudioReciter(
+    edition: 'ar.husary',
+    name: 'Mahmoud Khalil Al-Husary',
+    shortName: 'Al-Husary',
+  ),
+  ReaderAudioReciter(
+    edition: 'ar.minshawi',
+    name: 'Mohamed Siddiq Al-Minshawi',
+    shortName: 'Al-Minshawi',
+  ),
+  ReaderAudioReciter(
+    edition: 'ar.abdulbasitmurattal',
+    name: 'Abdul Basit (Murattal)',
+    shortName: 'Abdul Basit',
+  ),
+  ReaderAudioReciter(
+    edition: 'ar.abdurrahmaansudais',
+    name: 'Abdul Rahman Al-Sudais',
+    shortName: 'Al-Sudais',
+  ),
+  ReaderAudioReciter(
+    edition: 'ar.mahermuaiqly',
+    name: 'Maher Al-Muaiqly',
+    shortName: 'Al-Muaiqly',
+  ),
+];
 
 class ReciterCandidate {
   final ReciterInfo reciter;

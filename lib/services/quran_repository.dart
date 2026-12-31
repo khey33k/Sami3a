@@ -32,6 +32,7 @@ class QuranRepository extends ChangeNotifier {
   String? _loadErrorMessage;
 
   List<SurahInfo>? _surahsCache;
+  List<ReciterInfo>? _allRecitersCache;
   final Map<int, List<Map<String, String>>> _surahDetailCache = {};
   final Map<int, AyahEnrichment> _ayahEnrichmentCache = {};
   final Map<int, TafsirInfo> _tafsirCache = {};
@@ -44,6 +45,14 @@ class QuranRepository extends ChangeNotifier {
   double _readerFontSize = 28.0;
   bool _readerShowPhonetic = true;
   bool _readerShowFrench = true;
+  bool _readerMushafMode = false;
+  ReaderThemeMode _readerThemeMode = ReaderThemeMode.shazamDark;
+  String _readerAudioEdition = 'ar.alafasy';
+
+  // Favorites & Listen resume
+  Set<int> _favoriteReciterIds = {};
+  Set<int> _favoriteSurahNumbers = {};
+  ({int reciterId, String reciterName, int surahNumber, String surahName})? _lastListened;
 
   // AI Detection / Whisper / Reciter configuration
   DetectionMode _detectionMode = DetectionMode.hybridNative;
@@ -64,6 +73,19 @@ class QuranRepository extends ChangeNotifier {
   double get readerFontSize => _readerFontSize;
   bool get readerShowPhonetic => _readerShowPhonetic;
   bool get readerShowFrench => _readerShowFrench;
+  bool get readerMushafMode => _readerMushafMode;
+  ReaderThemeMode get readerThemeMode => _readerThemeMode;
+  String get readerAudioEdition => _readerAudioEdition;
+
+  Set<int> get favoriteReciterIds => Set.unmodifiable(_favoriteReciterIds);
+  Set<int> get favoriteSurahNumbers => Set.unmodifiable(_favoriteSurahNumbers);
+  ({int reciterId, String reciterName, int surahNumber, String surahName})? get lastListened =>
+      _lastListened;
+
+  ReaderAudioReciter get currentReaderAudioReciter => kReaderAudioReciters.firstWhere(
+        (r) => r.edition == _readerAudioEdition,
+        orElse: () => kReaderAudioReciters.first,
+      );
 
   DetectionMode get detectionMode => _detectionMode;
   WhisperProvider get whisperProvider => _whisperProvider;
@@ -156,12 +178,21 @@ class QuranRepository extends ChangeNotifier {
     final stats = await _persistence.loadAcademyStats();
     final reader = await _persistence.loadReaderPrefs();
     final ai = await _persistence.loadAiConfig();
+    final favReciters = await _persistence.loadFavoriteReciters();
+    final favSurahs = await _persistence.loadFavoriteSurahs();
+    final lastListen = await _persistence.loadLastListened();
 
     _lastRead = last;
     _academyStats = stats;
     _readerFontSize = reader.fontSize;
     _readerShowPhonetic = reader.showPhonetic;
     _readerShowFrench = reader.showFrench;
+    _readerMushafMode = reader.isMushafMode;
+    _readerThemeMode = reader.themeMode;
+    _readerAudioEdition = reader.audioEdition;
+    _favoriteReciterIds = favReciters;
+    _favoriteSurahNumbers = favSurahs;
+    _lastListened = lastListen;
     _detectionMode = ai.detectionMode;
     _whisperProvider = ai.whisperProvider;
     _whisperApiKey = ai.apiKey;
@@ -434,18 +465,151 @@ class QuranRepository extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Loads all 248+ official MP3Quran reciters (bundled offline + optional live refresh).
+  Future<List<ReciterInfo>> fetchAllReciters({bool refreshFromApi = false}) async {
+    if (_allRecitersCache != null && _allRecitersCache!.isNotEmpty && !refreshFromApi) {
+      return _allRecitersCache!;
+    }
+
+    if (!refreshFromApi) {
+      try {
+        final raw = await rootBundle.loadString('assets/reciters_offline.json');
+        final list = json.decode(raw) as List<dynamic>;
+        _allRecitersCache = list
+            .map((e) => ReciterInfo.fromCompactJson(e as Map<String, dynamic>))
+            .where((r) => r.moshafs.isNotEmpty)
+            .toList()
+          ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+        return _allRecitersCache!;
+      } catch (_) {}
+    }
+
+    // Live refresh from MP3Quran v3 API
+    try {
+      final results = await Future.wait([
+        http
+            .get(Uri.parse('https://mp3quran.net/api/v3/reciters?language=fr'))
+            .timeout(const Duration(seconds: 15)),
+        http
+            .get(Uri.parse('https://mp3quran.net/api/v3/reciters?language=ar'))
+            .timeout(const Duration(seconds: 15)),
+      ]);
+      if (results[0].statusCode == 200) {
+        final frList = (json.decode(results[0].body)['reciters'] as List<dynamic>);
+        final arMap = <int, String>{};
+        if (results[1].statusCode == 200) {
+          for (final r in (json.decode(results[1].body)['reciters'] as List<dynamic>)) {
+            arMap[(r['id'] as num).toInt()] = (r['name'] as String?) ?? '';
+          }
+        }
+        final parsed = <ReciterInfo>[];
+        for (final raw in frList) {
+          final r = raw as Map<String, dynamic>;
+          final id = (r['id'] as num).toInt();
+          final moshafs = <ReciterMoshaf>[];
+          for (final mRaw in ((r['moshaf'] as List<dynamic>?) ?? const [])) {
+            final m = mRaw as Map<String, dynamic>;
+            final srv = (m['server'] as String?) ?? '';
+            if (srv.isEmpty) continue;
+            final sNums = '${m['surah_list'] ?? ''}'
+                .split(',')
+                .map((s) => int.tryParse(s.trim()))
+                .whereType<int>()
+                .toList();
+            moshafs.add(ReciterMoshaf(
+              id: (m['id'] as num?)?.toInt() ?? 0,
+              name: (m['name'] as String?) ?? 'Hafs',
+              serverUrl: srv.endsWith('/') ? srv : '$srv/',
+              surahTotal: (m['surah_total'] as num?)?.toInt() ?? sNums.length,
+              availableSurahs: sNums,
+            ));
+          }
+          if (moshafs.isEmpty) continue;
+          parsed.add(ReciterInfo(
+            id: id,
+            key: 'mp3q_$id',
+            name: (r['name'] as String?) ?? '',
+            nameArabic: arMap[id] ?? '',
+            style: moshafs.first.name,
+            server: moshafs.first.serverUrl,
+            moshafs: moshafs,
+          ));
+        }
+        parsed.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+        if (parsed.isNotEmpty) {
+          _allRecitersCache = parsed;
+          return parsed;
+        }
+      }
+    } catch (_) {}
+
+    return _allRecitersCache ?? const [];
+  }
+
+  Future<void> toggleFavoriteReciter(int reciterId) async {
+    final updated = {..._favoriteReciterIds};
+    if (!updated.add(reciterId)) {
+      updated.remove(reciterId);
+    }
+    _favoriteReciterIds = updated;
+    await _persistence.saveFavoriteReciters(updated);
+    notifyListeners();
+  }
+
+  bool isFavoriteReciter(int reciterId) => _favoriteReciterIds.contains(reciterId);
+
+  Future<void> toggleFavoriteSurah(int surahNumber) async {
+    final updated = {..._favoriteSurahNumbers};
+    if (!updated.add(surahNumber)) {
+      updated.remove(surahNumber);
+    }
+    _favoriteSurahNumbers = updated;
+    await _persistence.saveFavoriteSurahs(updated);
+    notifyListeners();
+  }
+
+  bool isFavoriteSurah(int surahNumber) => _favoriteSurahNumbers.contains(surahNumber);
+
+  Future<void> updateLastListened({
+    required ReciterInfo reciter,
+    required SurahInfo surah,
+  }) async {
+    _lastListened = (
+      reciterId: reciter.id,
+      reciterName: reciter.name,
+      surahNumber: surah.number,
+      surahName: surah.englishName,
+    );
+    await _persistence.saveLastListened(
+      reciterId: reciter.id,
+      reciterName: reciter.name,
+      surahNumber: surah.number,
+      surahName: surah.englishName,
+    );
+    notifyListeners();
+  }
+
   Future<void> updateReaderPrefs({
     double? fontSize,
     bool? showPhonetic,
     bool? showFrench,
+    bool? isMushafMode,
+    ReaderThemeMode? themeMode,
+    String? audioEdition,
   }) async {
     _readerFontSize = fontSize ?? _readerFontSize;
     _readerShowPhonetic = showPhonetic ?? _readerShowPhonetic;
     _readerShowFrench = showFrench ?? _readerShowFrench;
+    _readerMushafMode = isMushafMode ?? _readerMushafMode;
+    _readerThemeMode = themeMode ?? _readerThemeMode;
+    _readerAudioEdition = audioEdition ?? _readerAudioEdition;
     await _persistence.saveReaderPrefs(
       fontSize: _readerFontSize,
       showPhonetic: _readerShowPhonetic,
       showFrench: _readerShowFrench,
+      isMushafMode: _readerMushafMode,
+      themeMode: _readerThemeMode,
+      audioEdition: _readerAudioEdition,
     );
     notifyListeners();
   }
