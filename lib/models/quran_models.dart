@@ -316,7 +316,12 @@ class ReciterInfo {
     final mList = ((j['m'] as List<dynamic>?) ?? const [])
         .map((e) => ReciterMoshaf.fromCompactJson(e as Map<String, dynamic>))
         .where((m) => m.serverUrl.isNotEmpty)
-        .toList();
+        .toList()
+      ..sort((a, b) {
+        final cmp = b.surahTotal.compareTo(a.surahTotal);
+        if (cmp != 0) return cmp;
+        return (b.isHafs ? 1 : 0).compareTo(a.isHafs ? 1 : 0);
+      });
     final id = (j['id'] as num?)?.toInt() ?? 0;
     final first = mList.isNotEmpty ? mList.first : null;
     return ReciterInfo(
