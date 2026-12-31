@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'screens/audio_tab.dart';
 import 'screens/learn_tab.dart';
+import 'screens/prayers_tab.dart';
 import 'screens/read_tab.dart';
 import 'screens/sami3a_tab.dart';
 import 'theme/sami3a_theme.dart';
@@ -61,6 +62,7 @@ class _MainNavigatorState extends State<MainNavigator> {
     Sami3aTab(),
     ReadTab(),
     AudioTab(),
+    PrayersTab(),
     LearnTab(),
   ];
 
@@ -68,6 +70,7 @@ class _MainNavigatorState extends State<MainNavigator> {
     _NavTabItem(icon: Icons.graphic_eq_rounded, label: 'Sami3a'),
     _NavTabItem(icon: Icons.auto_stories_rounded, label: 'Lire'),
     _NavTabItem(icon: Icons.headphones_rounded, label: 'Écouter'),
+    _NavTabItem(icon: Icons.mosque_rounded, label: 'Prières'),
     _NavTabItem(icon: Icons.school_rounded, label: 'Académie'),
   ];
 
