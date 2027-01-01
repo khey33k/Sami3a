@@ -87,14 +87,14 @@ Future<Float32List> _decodeAndFilterTo16kPcm(
     final channelData =
         rendered.callMethod<JSFloat32Array>('getChannelData'.toJS, 0.toJS).toDart;
 
-    // Gentle RMS / peak normalization for distant speakers or TV audio
+    // Gentle RMS / peak normalization for distant speakers or TV audio (down to very quiet levels!)
     double maxAbs = 0.0;
     for (int i = 0; i < channelData.length; i++) {
       final a = channelData[i].abs();
       if (a > maxAbs) maxAbs = a;
     }
-    if (maxAbs > 0.005 && maxAbs < 0.85) {
-      final gain = 0.9 / maxAbs;
+    if (maxAbs > 0.0005 && maxAbs < 0.88) {
+      final gain = min(22.0, 0.90 / maxAbs);
       final out = Float32List(channelData.length);
       for (int i = 0; i < channelData.length; i++) {
         out[i] = (channelData[i] * gain).clamp(-1.0, 1.0);
@@ -109,16 +109,87 @@ Future<Float32List> _decodeAndFilterTo16kPcm(
   }
 }
 
+/// Applies optional 120Hz-3800Hz vocal bandpass filtering directly to 16 kHz mono Float32 PCM
+/// without invoking `decodeAudioData` (immune to Safari MediaRecorder codec issues).
+Future<Float32List> _filterRawPcm16k(
+  Float32List rawPcm, {
+  required bool applyNoiseFilter,
+}) async {
+  if (!applyNoiseFilter) return rawPcm;
+  try {
+    final offCtor = globalContext.getProperty('OfflineAudioContext'.toJS) ??
+        globalContext.getProperty('webkitOfflineAudioContext'.toJS);
+    if (offCtor == null || offCtor.isUndefinedOrNull) return rawPcm;
+    final len = min(rawPcm.length, 16000 * 25);
+    if (len < 1600) return rawPcm;
+    final offlineCtx = (offCtor as JSFunction).callAsConstructor<JSObject>(
+      1.toJS,
+      len.toJS,
+      16000.toJS,
+    );
+    final buf = offlineCtx.callMethod<JSObject>(
+      'createBuffer'.toJS,
+      1.toJS,
+      len.toJS,
+      16000.toJS,
+    );
+    final slice = len == rawPcm.length ? rawPcm : Float32List.sublistView(rawPcm, 0, len);
+    buf.callMethod('copyToChannel'.toJS, slice.toJS, 0.toJS);
+
+    final src = offlineCtx.callMethod<JSObject>('createBufferSource'.toJS);
+    src.setProperty('buffer'.toJS, buf);
+    final hp = offlineCtx.callMethod<JSObject>('createBiquadFilter'.toJS);
+    hp.setProperty('type'.toJS, 'highpass'.toJS);
+    (hp.getProperty('frequency'.toJS) as JSObject).setProperty('value'.toJS, 110.toJS);
+    final lp = offlineCtx.callMethod<JSObject>('createBiquadFilter'.toJS);
+    lp.setProperty('type'.toJS, 'lowpass'.toJS);
+    (lp.getProperty('frequency'.toJS) as JSObject).setProperty('value'.toJS, 4000.toJS);
+    final dest = offlineCtx.getProperty('destination'.toJS) as JSObject;
+
+    src.callMethod('connect'.toJS, hp);
+    hp.callMethod('connect'.toJS, lp);
+    lp.callMethod('connect'.toJS, dest);
+    src.callMethod('start'.toJS, 0.toJS);
+
+    final rendered = await offlineCtx
+        .callMethod<JSPromise>('startRendering'.toJS)
+        .toDart as JSObject;
+    final ch = rendered.callMethod<JSFloat32Array>('getChannelData'.toJS, 0.toJS).toDart;
+    double maxAbs = 0.0;
+    for (int i = 0; i < ch.length; i++) {
+      final a = ch[i].abs();
+      if (a > maxAbs) maxAbs = a;
+    }
+    if (maxAbs > 0.0005 && maxAbs < 0.88) {
+      final gain = min(22.0, 0.90 / maxAbs);
+      final out = Float32List(ch.length);
+      for (int i = 0; i < ch.length; i++) {
+        out[i] = (ch[i] * gain).clamp(-1.0, 1.0);
+      }
+      return out;
+    }
+    return Float32List.fromList(ch);
+  } catch (_) {
+    return rawPcm;
+  }
+}
+
 Future<String> transcribeOnDevice({
   required Uint8List audioBytes,
+  Float32List? predecodedPcm16k,
   bool applyNoiseFilter = true,
   void Function(double progress, String status)? onProgress,
 }) async {
   onProgress?.call(0.03, 'Filtrage vocal & préparation audio 16 kHz…');
-  final pcm = await _decodeAndFilterTo16kPcm(
-    audioBytes,
-    applyNoiseFilter: applyNoiseFilter,
-  );
+  final pcm = predecodedPcm16k != null && predecodedPcm16k.isNotEmpty
+      ? await _filterRawPcm16k(
+          predecodedPcm16k,
+          applyNoiseFilter: applyNoiseFilter,
+        )
+      : await _decodeAndFilterTo16kPcm(
+          audioBytes,
+          applyNoiseFilter: applyNoiseFilter,
+        );
 
   final worker = _ensureWorker();
   final reqId = ++_reqCounter;

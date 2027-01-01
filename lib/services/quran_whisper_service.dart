@@ -32,6 +32,7 @@ class QuranWhisperService {
 
   static Future<WhisperTranscriptionResult> transcribeAudio({
     required Uint8List audioBytes,
+    Float32List? predecodedPcm16k,
     required String filename,
     required WhisperProvider provider,
     required String apiKey,
@@ -39,7 +40,7 @@ class QuranWhisperService {
     bool applyNoiseFilter = true,
     void Function(double progress, String status)? onProgress,
   }) async {
-    if (audioBytes.isEmpty) {
+    if (audioBytes.isEmpty && (predecodedPcm16k == null || predecodedPcm16k.isEmpty)) {
       throw Exception('Audio vide — veuillez réessayer.');
     }
 
@@ -47,6 +48,7 @@ class QuranWhisperService {
       case WhisperProvider.onDeviceTarteel:
         final text = await OnDeviceWhisperEngine.transcribeAudio(
           audioBytes: audioBytes,
+          predecodedPcm16k: predecodedPcm16k,
           applyNoiseFilter: applyNoiseFilter,
           onProgress: onProgress,
         );

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../data/adhkar_data.dart';
+import '../../services/audio_player_controller.dart';
 import '../../services/location_and_mosque_service.dart';
 import '../../theme/sami3a_theme.dart';
 
@@ -224,9 +225,10 @@ class _AdhkarViewState extends State<AdhkarView> {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: _ctrl,
+      listenable: Listenable.merge([_ctrl, AudioPlayerController.instance]),
       builder: (context, _) {
         final q = _fold(_query);
+        final bottomPad = AudioPlayerController.instance.hasTrack ? 210.0 : 116.0;
         final filtered = kAdhkarCategories.where((c) {
           if (q.isEmpty) return true;
           return _fold(c.title).contains(q) ||
@@ -239,7 +241,7 @@ class _AdhkarViewState extends State<AdhkarView> {
             .toList();
 
         return ListView(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 150),
+          padding: EdgeInsets.fromLTRB(16, 4, 16, bottomPad),
           children: [
             // Header row matching Mawaqit "Tous les Azkar" + Tasbih + Grid/List toggle
             Row(

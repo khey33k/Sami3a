@@ -3,6 +3,7 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../data/academy_data.dart';
+import '../services/audio_player_controller.dart';
 import '../services/quran_repository.dart';
 import '../services/tts_helper.dart';
 import '../theme/sami3a_theme.dart';
@@ -26,15 +27,18 @@ class LearnTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final repo = QuranRepository.instance;
+    final audioCtrl = AudioPlayerController.instance;
     return ListenableBuilder(
-      listenable: repo,
+      listenable: Listenable.merge([repo, audioCtrl]),
       builder: (context, _) {
         final stats = repo.academyStats;
+        final bottomPad = audioCtrl.hasTrack ? 210.0 : 112.0;
         return Scaffold(
           backgroundColor: Colors.transparent,
           body: SafeArea(
+            bottom: false,
             child: ListView(
-              padding: const EdgeInsets.only(bottom: 108),
+              padding: EdgeInsets.only(bottom: bottomPad),
               children: [
                 // Header
                 Padding(

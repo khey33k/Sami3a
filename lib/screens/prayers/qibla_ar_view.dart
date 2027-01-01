@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../services/audio_player_controller.dart';
 import '../../services/location_and_mosque_service.dart';
 import '../../services/prayer_times_calculator.dart';
 import '../../services/qibla_sensors.dart';
@@ -125,13 +126,16 @@ class _QiblaArViewState extends State<QiblaArView>
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: _ctrl,
+      listenable: Listenable.merge([_ctrl, AudioPlayerController.instance]),
       builder: (context, _) {
         final qibla = _ctrl.qiblaBearing;
         final distKm = _ctrl.distanceToKaabaKm.round();
         final cardinal = PrayerTimesCalculator.cardinalFr(qibla);
         final delta = _deltaToQibla(_headingDeg);
         final isAligned = delta.abs() <= 5.0;
+        final bottomGap = AudioPlayerController.instance.hasTrack
+            ? (AudioPlayerController.instance.isLiveRadio ? 156.0 : 196.0)
+            : 96.0;
 
         return Column(
           children: [
@@ -248,7 +252,7 @@ class _QiblaArViewState extends State<QiblaArView>
                     : _buildMawaqitCompassExperience(qibla, delta, isAligned),
               ),
             ),
-            const SizedBox(height: 92),
+            SizedBox(height: bottomGap),
           ],
         );
       },
@@ -267,220 +271,239 @@ class _QiblaArViewState extends State<QiblaArView>
     double delta,
     bool isAligned,
   ) {
-    return GestureDetector(
+    return LayoutBuilder(
       key: const ValueKey('compass_mode'),
-      behavior: HitTestBehavior.translucent,
-      onHorizontalDragUpdate: _hasHardwareCompass
-          ? null
-          : (d) {
-              setState(() {
-                _headingDeg = (_headingDeg - d.delta.dx * 0.65) % 360.0;
-                if (_headingDeg < 0) _headingDeg += 360.0;
-              });
-            },
-      child: Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              // Live Alignment Status Pill
-              AnimatedContainer(
-                duration: const Duration(milliseconds: 220),
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(20),
-                  color: isAligned
-                      ? Sami3aColors.emerald.withValues(alpha: 0.22)
-                      : Colors.white.withValues(alpha: 0.08),
-                  border: Border.all(
-                    color: isAligned
-                        ? Sami3aColors.emerald
-                        : Colors.white.withValues(alpha: 0.14),
-                  ),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      isAligned
-                          ? Icons.verified_rounded
-                          : (delta > 0
-                              ? Icons.turn_right_rounded
-                              : Icons.turn_left_rounded),
-                      size: 16,
-                      color: isAligned ? Sami3aColors.emerald : Sami3aColors.shazamCyan,
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      isAligned
-                          ? 'Vous faites face à la Qibla ✓'
-                          : (delta > 0
-                              ? 'Tournez à droite de ${delta.round()}°'
-                              : 'Tournez à gauche de ${delta.abs().round()}°'),
-                      style: TextStyle(
-                        color: isAligned ? Sami3aColors.emerald : Colors.white,
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w800,
+      builder: (context, constraints) {
+        final availH = constraints.maxHeight;
+        final compassOuter = (availH - 98).clamp(138.0, 254.0);
+        final dialSize = compassOuter * 0.88;
+        final kaabaOrbit = dialSize * 0.49;
+        final kaabaBadge = (compassOuter * 0.165).clamp(32.0, 42.0);
+        final compact = availH < 320;
+
+        return GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onHorizontalDragUpdate: _hasHardwareCompass
+              ? null
+              : (d) {
+                  setState(() {
+                    _headingDeg = (_headingDeg - d.delta.dx * 0.65) % 360.0;
+                    if (_headingDeg < 0) _headingDeg += 360.0;
+                  });
+                },
+          child: Center(
+            child: SingleChildScrollView(
+              padding: EdgeInsets.symmetric(horizontal: 20, vertical: compact ? 2 : 6),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  // Live Alignment Status Pill
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 220),
+                    padding: EdgeInsets.symmetric(
+                        horizontal: 13, vertical: compact ? 4 : 6),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(20),
+                      color: isAligned
+                          ? Sami3aColors.emerald.withValues(alpha: 0.22)
+                          : Colors.white.withValues(alpha: 0.08),
+                      border: Border.all(
+                        color: isAligned
+                            ? Sami3aColors.emerald
+                            : Colors.white.withValues(alpha: 0.14),
                       ),
                     ),
-                  ],
-                ),
-              ),
-
-              const SizedBox(height: 14),
-
-              // Main Circular Mawaqit-style Compass
-              SizedBox(
-                width: 254,
-                height: 254,
-                child: Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    // Subtle top reference caret (phone top edge)
-                    Positioned(
-                      top: 0,
-                      child: Container(
-                        width: 4,
-                        height: 12,
-                        decoration: BoxDecoration(
-                          color: isAligned
-                              ? Sami3aColors.emerald
-                              : Sami3aColors.shazamCyan,
-                          borderRadius: BorderRadius.circular(3),
-                          boxShadow: [
-                            BoxShadow(
-                              color: (isAligned
-                                      ? Sami3aColors.emerald
-                                      : Sami3aColors.shazamCyan)
-                                  .withValues(alpha: 0.8),
-                              blurRadius: 10,
-                            ),
-                          ],
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          isAligned
+                              ? Icons.verified_rounded
+                              : (delta > 0
+                                  ? Icons.turn_right_rounded
+                                  : Icons.turn_left_rounded),
+                          size: 15,
+                          color: isAligned ? Sami3aColors.emerald : Sami3aColors.shazamCyan,
                         ),
-                      ),
+                        const SizedBox(width: 6),
+                        Text(
+                          isAligned
+                              ? 'Vous faites face à la Qibla ✓'
+                              : (delta > 0
+                                  ? 'Tournez à droite de ${delta.round()}°'
+                                  : 'Tournez à gauche de ${delta.abs().round()}°'),
+                          style: TextStyle(
+                            color: isAligned ? Sami3aColors.emerald : Colors.white,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ],
                     ),
+                  ),
 
-                    // Rotating Dial + Orbiting Kaaba Badge
-                    Transform.rotate(
-                      angle: -_headingDeg * pi / 180.0,
-                      child: SizedBox(
-                        width: 224,
-                        height: 224,
-                        child: Stack(
-                          clipBehavior: Clip.none,
-                          alignment: Alignment.center,
-                          children: [
-                            CustomPaint(
-                              size: const Size(224, 224),
-                              painter: _MawaqitCompassPainter(
-                                qiblaDeg: qibla,
-                                isAligned: isAligned,
-                              ),
-                            ),
-                            // Orbiting 3D Isometric Kaaba Icon pinned on the outer ring at qibla angle
-                            Transform.translate(
-                              offset: Offset(
-                                110 * sin(qibla * pi / 180.0),
-                                -110 * cos(qibla * pi / 180.0),
-                              ),
-                              child: Transform.rotate(
-                                angle: _headingDeg * pi / 180.0, // Keep Kaaba upright!
-                                child: Container(
-                                  width: 42,
-                                  height: 42,
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    color: const Color(0xFF151926),
-                                    border: Border.all(
-                                      color: isAligned
+                  SizedBox(height: compact ? 6 : 12),
+
+                  // Main Circular Mawaqit-style Compass (auto-scales smoothly for compact screens!)
+                  SizedBox(
+                    width: compassOuter,
+                    height: compassOuter,
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        Positioned(
+                          top: 0,
+                          child: Container(
+                            width: 4,
+                            height: 11,
+                            decoration: BoxDecoration(
+                              color: isAligned
+                                  ? Sami3aColors.emerald
+                                  : Sami3aColors.shazamCyan,
+                              borderRadius: BorderRadius.circular(3),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: (isAligned
                                           ? Sami3aColors.emerald
-                                          : Sami3aColors.gold,
-                                      width: isAligned ? 2.4 : 1.8,
-                                    ),
-                                    boxShadow: [
-                                      BoxShadow(
-                                        color: (isAligned
-                                                ? Sami3aColors.emerald
-                                                : Sami3aColors.gold)
-                                            .withValues(alpha: 0.45),
-                                        blurRadius: 14,
-                                      ),
-                                    ],
+                                          : Sami3aColors.shazamCyan)
+                                      .withValues(alpha: 0.8),
+                                  blurRadius: 10,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+
+                        Transform.rotate(
+                          angle: -_headingDeg * pi / 180.0,
+                          child: SizedBox(
+                            width: dialSize,
+                            height: dialSize,
+                            child: Stack(
+                              clipBehavior: Clip.none,
+                              alignment: Alignment.center,
+                              children: [
+                                CustomPaint(
+                                  size: Size(dialSize, dialSize),
+                                  painter: _MawaqitCompassPainter(
+                                    qiblaDeg: qibla,
+                                    isAligned: isAligned,
                                   ),
-                                  child: const Center(
-                                    child: CustomPaint(
-                                      size: Size(22, 22),
-                                      painter: _KaabaIconPainter(),
+                                ),
+                                Transform.translate(
+                                  offset: Offset(
+                                    kaabaOrbit * sin(qibla * pi / 180.0),
+                                    -kaabaOrbit * cos(qibla * pi / 180.0),
+                                  ),
+                                  child: Transform.rotate(
+                                    angle: _headingDeg * pi / 180.0,
+                                    child: Container(
+                                      width: kaabaBadge,
+                                      height: kaabaBadge,
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        color: const Color(0xFF151926),
+                                        border: Border.all(
+                                          color: isAligned
+                                              ? Sami3aColors.emerald
+                                              : Sami3aColors.gold,
+                                          width: isAligned ? 2.2 : 1.6,
+                                        ),
+                                        boxShadow: [
+                                          BoxShadow(
+                                            color: (isAligned
+                                                    ? Sami3aColors.emerald
+                                                    : Sami3aColors.gold)
+                                                .withValues(alpha: 0.45),
+                                            blurRadius: 12,
+                                          ),
+                                        ],
+                                      ),
+                                      child: Center(
+                                        child: CustomPaint(
+                                          size: Size(kaabaBadge * 0.52, kaabaBadge * 0.52),
+                                          painter: const _KaabaIconPainter(),
+                                        ),
+                                      ),
                                     ),
                                   ),
                                 ),
-                              ),
+                              ],
                             ),
-                          ],
+                          ),
+                        ),
+
+                        Transform.rotate(
+                          angle: delta * pi / 180.0,
+                          child: CustomPaint(
+                            size: Size(dialSize * 0.34, dialSize * 0.34),
+                            painter: _CompassNeedlePainter(isAligned: isAligned),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  SizedBox(height: compact ? 6 : 10),
+
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        _hasHardwareCompass
+                            ? Icons.sensors_rounded
+                            : Icons.touch_app_rounded,
+                        size: 14,
+                        color: _hasHardwareCompass
+                            ? Sami3aColors.emerald
+                            : Colors.white54,
+                      ),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          _hasHardwareCompass
+                              ? 'Boussole active · Cap ${_headingDeg.round()}°'
+                              : 'Glissez pour orienter · Cap ${_headingDeg.round()}°',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(color: Colors.white54, fontSize: 11.2),
                         ),
                       ),
-                    ),
-
-                    // Center Needle pointing continuously toward Qibla
-                    Transform.rotate(
-                      angle: delta * pi / 180.0,
-                      child: CustomPaint(
-                        size: const Size(78, 78),
-                        painter: _CompassNeedlePainter(isAligned: isAligned),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-
-              const SizedBox(height: 12),
-
-              // Sensor status / interactive hint
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(
-                    _hasHardwareCompass
-                        ? Icons.sensors_rounded
-                        : Icons.touch_app_rounded,
-                    size: 15,
-                    color: _hasHardwareCompass
-                        ? Sami3aColors.emerald
-                        : Colors.white54,
-                  ),
-                  const SizedBox(width: 6),
-                  Text(
-                    _hasHardwareCompass
-                        ? 'Boussole magnétique active · Cap ${_headingDeg.round()}°'
-                        : 'Glissez horizontalement pour orienter · Cap ${_headingDeg.round()}°',
-                    style: const TextStyle(color: Colors.white54, fontSize: 11.5),
+                      if (!_hasHardwareCompass) ...[
+                        const SizedBox(width: 10),
+                        GestureDetector(
+                          onTap: () {
+                            HapticFeedback.heavyImpact();
+                            setState(() => _headingDeg = qibla);
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 4),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(12),
+                              color: Sami3aColors.shazamBlue.withValues(alpha: 0.28),
+                              border: Border.all(
+                                  color: Sami3aColors.shazamCyan.withValues(alpha: 0.5)),
+                            ),
+                            child: const Text(
+                              'Aligner',
+                              style: TextStyle(
+                                color: Sami3aColors.shazamCyan,
+                                fontWeight: FontWeight.w800,
+                                fontSize: 11.5,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
                 ],
               ),
-              if (!_hasHardwareCompass) ...[
-                const SizedBox(height: 10),
-                TextButton.icon(
-                  onPressed: () {
-                    HapticFeedback.heavyImpact();
-                    setState(() => _headingDeg = qibla);
-                  },
-                  icon: const Icon(Icons.my_location_rounded,
-                      size: 16, color: Sami3aColors.shazamCyan),
-                  label: const Text(
-                    'Aligner sur la Qibla',
-                    style: TextStyle(
-                      color: Sami3aColors.shazamCyan,
-                      fontWeight: FontWeight.w700,
-                      fontSize: 12.5,
-                    ),
-                  ),
-                ),
-              ],
-            ],
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 

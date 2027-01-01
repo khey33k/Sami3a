@@ -4,6 +4,7 @@ bool get isOnDeviceWhisperSupported => false;
 
 Future<String> transcribeOnDevice({
   required Uint8List audioBytes,
+  Float32List? predecodedPcm16k,
   bool applyNoiseFilter = true,
   void Function(double progress, String status)? onProgress,
 }) async {

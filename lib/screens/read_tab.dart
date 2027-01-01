@@ -223,10 +223,16 @@ class _ReadTabState extends State<ReadTab> {
   Widget build(BuildContext context) {
     final directRef = _parseVerseRef(_query);
 
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      body: SafeArea(
-        child: FutureBuilder<List<SurahInfo>>(
+    return ListenableBuilder(
+      listenable: AudioPlayerController.instance,
+      builder: (context, _) {
+        final bottomPad = AudioPlayerController.instance.hasTrack ? 210.0 : 112.0;
+
+        return Scaffold(
+          backgroundColor: Colors.transparent,
+          body: SafeArea(
+            bottom: false,
+            child: FutureBuilder<List<SurahInfo>>(
           future: _surahsFuture,
           builder: (context, snap) {
             final allSurahs = snap.data ?? const <SurahInfo>[];
@@ -302,76 +308,6 @@ class _ReadTabState extends State<ReadTab> {
                   ),
                 ),
 
-                // Persistent "Reprendre la lecture" Banner
-                if (_repo.lastRead != null)
-                  GlassCard(
-                    isHighlighted: true,
-                    highlightColor: Sami3aColors.gold,
-                    margin: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
-                    onTap: () {
-                      final lr = _repo.lastRead!;
-                      final surah = allSurahs
-                              .where((s) => s.number == lr.surahNumber)
-                              .firstOrNull ??
-                          SurahInfo(
-                            number: lr.surahNumber,
-                            nameArabic: lr.surahArabicName,
-                            englishName: lr.surahEnglishName,
-                          );
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => ReaderScreen(
-                            surah: surah,
-                            allSurahs: allSurahs,
-                            highlightAyahNumber: lr.ayahNumber,
-                          ),
-                        ),
-                      );
-                    },
-                    child: Row(
-                      children: [
-                        const Icon(Icons.bookmark_rounded, color: Sami3aColors.gold, size: 22),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text(
-                                'REPRENDRE LA LECTURE',
-                                style: TextStyle(
-                                  color: Sami3aColors.gold,
-                                  fontSize: 9.5,
-                                  fontWeight: FontWeight.w800,
-                                  letterSpacing: 1.2,
-                                ),
-                              ),
-                              Text(
-                                'Sourate ${_repo.lastRead!.surahEnglishName} • Verset ${_repo.lastRead!.ayahNumber}',
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 13.5,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        Text(
-                          _repo.lastRead!.surahArabicName,
-                          style: Sami3aTypography.quran(
-                            fontSize: 20,
-                            color: Sami3aColors.goldSoft,
-                            height: 1.3,
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        const Icon(Icons.chevron_right_rounded, color: Colors.white54),
-                      ],
-                    ),
-                  ),
-
                 // Smart Search Bar
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
@@ -395,7 +331,7 @@ class _ReadTabState extends State<ReadTab> {
                           : null,
                       filled: true,
                       fillColor: Colors.white.withValues(alpha: 0.07),
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(18),
                         borderSide: BorderSide.none,
@@ -440,75 +376,9 @@ class _ReadTabState extends State<ReadTab> {
                     ),
                   ),
 
-                // Persistent Khatma Plan Compact Banner
-                GlassCard(
-                  isHighlighted: _repo.khatmaPlan.isActive,
-                  highlightColor: Sami3aColors.emerald,
-                  margin: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                  onTap: () => _openKhatmaSheet(allSurahs),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 36,
-                        height: 36,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: Sami3aColors.emerald.withValues(alpha: 0.18),
-                        ),
-                        child: Center(
-                          child: _repo.khatmaPlan.isActive
-                              ? Text(
-                                  '${_repo.khatmaPlan.percent}%',
-                                  style: const TextStyle(
-                                    color: Sami3aColors.emerald,
-                                    fontWeight: FontWeight.w900,
-                                    fontSize: 10.5,
-                                  ),
-                                )
-                              : const Icon(Icons.flag_rounded,
-                                  color: Sami3aColors.emerald, size: 19),
-                        ),
-                      ),
-                      const SizedBox(width: 11),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              _repo.khatmaPlan.isActive
-                                  ? 'KHATMA · ${_repo.khatmaPlan.pagesReadCount}/604 PAGES'
-                                  : 'PLAN DE KHATMA (604 PAGES)',
-                              style: const TextStyle(
-                                color: Sami3aColors.emerald,
-                                fontSize: 9.5,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: 1.2,
-                              ),
-                            ),
-                            Text(
-                              _repo.khatmaPlan.isActive
-                                  ? 'Objectif ${_repo.khatmaPlan.targetDays} j · ${_repo.khatmaPlan.remainingToday} p. restantes · Page ${_repo.khatmaPlan.nextUnreadPage}'
-                                  : 'Terminez le Coran en 15, 30 ou 60 jours avec suivi quotidien',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.w600,
-                                fontSize: 12.5,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const Icon(Icons.chevron_right_rounded, color: Colors.white54),
-                    ],
-                  ),
-                ),
-
                 // Apple Segmented Browse Mode: Sourates · Juz · Hizb · Pages
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 2),
+                  padding: const EdgeInsets.fromLTRB(16, 2, 16, 4),
                   child: Container(
                     padding: const EdgeInsets.all(3),
                     decoration: BoxDecoration(
@@ -595,47 +465,6 @@ class _ReadTabState extends State<ReadTab> {
                     ),
                   ),
 
-                // Quick-Access Frequent Surahs Strip
-                if (_browseMode == 'surahs' &&
-                    _query.isEmpty &&
-                    _filter == 'all' &&
-                    quickSurahs.isNotEmpty)
-                  SizedBox(
-                    height: 44,
-                    child: ListView.builder(
-                      scrollDirection: Axis.horizontal,
-                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 2),
-                      itemCount: quickSurahs.length,
-                      itemBuilder: (ctx, i) {
-                        final qs = quickSurahs[i];
-                        return Padding(
-                          padding: const EdgeInsets.only(right: 8),
-                          child: ActionChip(
-                            backgroundColor: Sami3aColors.gold.withValues(alpha: 0.12),
-                            side: BorderSide(color: Sami3aColors.gold.withValues(alpha: 0.35)),
-                            label: Text(
-                              qs.englishName,
-                              style: const TextStyle(
-                                color: Sami3aColors.goldSoft,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            onPressed: () => Navigator.push(
-                              ctx,
-                              MaterialPageRoute(
-                                builder: (_) => ReaderScreen(
-                                  surah: qs,
-                                  allSurahs: allSurahs,
-                                ),
-                              ),
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-
                 // Main Browse List: Surahs OR Juz (30) OR Hizb (60) OR Madina Pages (604)
                 Expanded(
                   child: snap.connectionState == ConnectionState.waiting && allSurahs.isEmpty
@@ -665,10 +494,204 @@ class _ReadTabState extends State<ReadTab> {
                                 )
                               : ListView.builder(
                                   cacheExtent: 650,
-                                  padding: const EdgeInsets.only(top: 6, bottom: 105),
-                                  itemCount: filtered.length,
-                                  itemBuilder: (ctx, i) {
-                                    final surah = filtered[i];
+                                  padding: EdgeInsets.only(top: 4, bottom: bottomPad),
+                                  itemCount: filtered.length +
+                                      (_query.isEmpty && _filter == 'all' ? 1 : 0),
+                                  itemBuilder: (ctx, rawIdx) {
+                                    final hasScrollHeader =
+                                        _query.isEmpty && _filter == 'all';
+                                    if (hasScrollHeader && rawIdx == 0) {
+                                      return Column(
+                                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                                        children: [
+                                          if (_repo.lastRead != null)
+                                            GlassCard(
+                                              isHighlighted: true,
+                                              highlightColor: Sami3aColors.gold,
+                                              margin: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+                                              padding: const EdgeInsets.symmetric(
+                                                  horizontal: 16, vertical: 10),
+                                              onTap: () {
+                                                final lr = _repo.lastRead!;
+                                                final surah = allSurahs
+                                                        .where((s) => s.number == lr.surahNumber)
+                                                        .firstOrNull ??
+                                                    SurahInfo(
+                                                      number: lr.surahNumber,
+                                                      nameArabic: lr.surahArabicName,
+                                                      englishName: lr.surahEnglishName,
+                                                    );
+                                                Navigator.push(
+                                                  context,
+                                                  MaterialPageRoute(
+                                                    builder: (_) => ReaderScreen(
+                                                      surah: surah,
+                                                      allSurahs: allSurahs,
+                                                      highlightAyahNumber: lr.ayahNumber,
+                                                    ),
+                                                  ),
+                                                );
+                                              },
+                                              child: Row(
+                                                children: [
+                                                  const Icon(Icons.bookmark_rounded,
+                                                      color: Sami3aColors.gold, size: 22),
+                                                  const SizedBox(width: 12),
+                                                  Expanded(
+                                                    child: Column(
+                                                      crossAxisAlignment:
+                                                          CrossAxisAlignment.start,
+                                                      children: [
+                                                        const Text(
+                                                          'REPRENDRE LA LECTURE',
+                                                          style: TextStyle(
+                                                            color: Sami3aColors.gold,
+                                                            fontSize: 9.5,
+                                                            fontWeight: FontWeight.w800,
+                                                            letterSpacing: 1.2,
+                                                          ),
+                                                        ),
+                                                        Text(
+                                                          'Sourate ${_repo.lastRead!.surahEnglishName} • Verset ${_repo.lastRead!.ayahNumber}',
+                                                          maxLines: 1,
+                                                          overflow: TextOverflow.ellipsis,
+                                                          style: const TextStyle(
+                                                            color: Colors.white,
+                                                            fontWeight: FontWeight.w700,
+                                                            fontSize: 13.5,
+                                                          ),
+                                                        ),
+                                                      ],
+                                                    ),
+                                                  ),
+                                                  Text(
+                                                    _repo.lastRead!.surahArabicName,
+                                                    style: Sami3aTypography.quran(
+                                                      fontSize: 20,
+                                                      color: Sami3aColors.goldSoft,
+                                                      height: 1.3,
+                                                    ),
+                                                  ),
+                                                  const SizedBox(width: 4),
+                                                  const Icon(Icons.chevron_right_rounded,
+                                                      color: Colors.white54),
+                                                ],
+                                              ),
+                                            ),
+                                          GlassCard(
+                                            isHighlighted: _repo.khatmaPlan.isActive,
+                                            highlightColor: Sami3aColors.emerald,
+                                            margin: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+                                            padding: const EdgeInsets.symmetric(
+                                                horizontal: 14, vertical: 10),
+                                            onTap: () => _openKhatmaSheet(allSurahs),
+                                            child: Row(
+                                              children: [
+                                                Container(
+                                                  width: 36,
+                                                  height: 36,
+                                                  decoration: BoxDecoration(
+                                                    shape: BoxShape.circle,
+                                                    color: Sami3aColors.emerald
+                                                        .withValues(alpha: 0.18),
+                                                  ),
+                                                  child: Center(
+                                                    child: _repo.khatmaPlan.isActive
+                                                        ? Text(
+                                                            '${_repo.khatmaPlan.percent}%',
+                                                            style: const TextStyle(
+                                                              color: Sami3aColors.emerald,
+                                                              fontWeight: FontWeight.w900,
+                                                              fontSize: 10.5,
+                                                            ),
+                                                          )
+                                                        : const Icon(Icons.flag_rounded,
+                                                            color: Sami3aColors.emerald,
+                                                            size: 19),
+                                                  ),
+                                                ),
+                                                const SizedBox(width: 11),
+                                                Expanded(
+                                                  child: Column(
+                                                    crossAxisAlignment:
+                                                        CrossAxisAlignment.start,
+                                                    children: [
+                                                      Text(
+                                                        _repo.khatmaPlan.isActive
+                                                            ? 'KHATMA · ${_repo.khatmaPlan.pagesReadCount}/604 PAGES'
+                                                            : 'PLAN DE KHATMA (604 PAGES)',
+                                                        style: const TextStyle(
+                                                          color: Sami3aColors.emerald,
+                                                          fontSize: 9.5,
+                                                          fontWeight: FontWeight.w800,
+                                                          letterSpacing: 1.2,
+                                                        ),
+                                                      ),
+                                                      Text(
+                                                        _repo.khatmaPlan.isActive
+                                                            ? 'Objectif ${_repo.khatmaPlan.targetDays} j · ${_repo.khatmaPlan.remainingToday} p. restantes · Page ${_repo.khatmaPlan.nextUnreadPage}'
+                                                            : 'Terminez le Coran en 15, 30 ou 60 jours avec suivi quotidien',
+                                                        maxLines: 1,
+                                                        overflow: TextOverflow.ellipsis,
+                                                        style: const TextStyle(
+                                                          color: Colors.white,
+                                                          fontWeight: FontWeight.w600,
+                                                          fontSize: 12.5,
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                                const Icon(Icons.chevron_right_rounded,
+                                                    color: Colors.white54),
+                                              ],
+                                            ),
+                                          ),
+                                          if (quickSurahs.isNotEmpty)
+                                            SizedBox(
+                                              height: 44,
+                                              child: ListView.builder(
+                                                scrollDirection: Axis.horizontal,
+                                                padding:
+                                                    const EdgeInsets.fromLTRB(16, 6, 16, 4),
+                                                itemCount: quickSurahs.length,
+                                                itemBuilder: (ctx, qi) {
+                                                  final qs = quickSurahs[qi];
+                                                  return Padding(
+                                                    padding: const EdgeInsets.only(right: 8),
+                                                    child: ActionChip(
+                                                      backgroundColor: Sami3aColors.gold
+                                                          .withValues(alpha: 0.12),
+                                                      side: BorderSide(
+                                                          color: Sami3aColors.gold
+                                                              .withValues(alpha: 0.35)),
+                                                      label: Text(
+                                                        qs.englishName,
+                                                        style: const TextStyle(
+                                                          color: Sami3aColors.goldSoft,
+                                                          fontSize: 12,
+                                                          fontWeight: FontWeight.w700,
+                                                        ),
+                                                      ),
+                                                      onPressed: () => Navigator.push(
+                                                        ctx,
+                                                        MaterialPageRoute(
+                                                          builder: (_) => ReaderScreen(
+                                                            surah: qs,
+                                                            allSurahs: allSurahs,
+                                                          ),
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  );
+                                                },
+                                              ),
+                                            ),
+                                        ],
+                                      );
+                                    }
+                                    final surah =
+                                        filtered[hasScrollHeader ? rawIdx - 1 : rawIdx];
                                     final isFav = _repo.isFavoriteSurah(surah.number);
                                     return GlassCard(
                                       onTap: () => Navigator.push(
@@ -773,6 +796,8 @@ class _ReadTabState extends State<ReadTab> {
         ),
       ),
     );
+      },
+    );
   }
 
   Widget _buildStructureList(List<SurahInfo> allSurahs) {
@@ -803,7 +828,10 @@ class _ReadTabState extends State<ReadTab> {
 
     return ListView.builder(
       cacheExtent: 650,
-      padding: const EdgeInsets.only(top: 6, bottom: 115),
+      padding: EdgeInsets.only(
+        top: 6,
+        bottom: AudioPlayerController.instance.hasTrack ? 210.0 : 115.0,
+      ),
       itemCount: indices.length,
       itemBuilder: (_, rawIdx) {
         final idx = indices[rawIdx];
@@ -1605,15 +1633,19 @@ class _ReaderScreenState extends State<ReaderScreen> {
                 padding: const EdgeInsets.fromLTRB(16, 6, 16, 2),
                 child: Row(
                   children: [
-                    Text(
-                      'Juz $curJuz · Page $curPage / 604',
-                      style: TextStyle(
-                        color: secondaryText,
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w700,
+                    Flexible(
+                      child: Text(
+                        'Juz $curJuz · P. $curPage/604',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: secondaryText,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                     ),
-                    const Spacer(),
+                    const SizedBox(width: 8),
                     GestureDetector(
                       onTap: () {
                         HapticFeedback.selectionClick();

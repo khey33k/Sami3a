@@ -13,6 +13,7 @@ import '../services/audio_player_controller.dart';
 import '../services/quran_repository.dart';
 import '../services/quran_whisper_service.dart';
 import '../services/reciter_fingerprint_service.dart';
+import '../services/web_pcm_recorder.dart';
 import '../theme/sami3a_theme.dart';
 import 'match_result_screen.dart';
 
@@ -31,11 +32,13 @@ class Sami3aTab extends StatefulWidget {
 class _Sami3aTabState extends State<Sami3aTab> with TickerProviderStateMixin {
   final stt.SpeechToText _speech = stt.SpeechToText();
   final AudioRecorder _recorder = AudioRecorder();
+  final RawAudioRecorder _rawWebRecorder = createRawAudioRecorder();
   final QuranRepository _repo = QuranRepository.instance;
 
   late AnimationController _breathController;
   late AnimationController _rippleController;
 
+  bool _speechInitialized = false;
   bool _isListening = false;
   bool _isAutoMode = false;
   bool _isWhisperRecording = false;
@@ -43,15 +46,20 @@ class _Sami3aTabState extends State<Sami3aTab> with TickerProviderStateMixin {
   bool _isOrbPressed = false;
   bool _notFoundState = false;
   bool _hasOpenedMatchForSession = false;
+  bool _usingRawWebRecorder = false;
 
   String _liveTranscript = '';
+  String _accumulatedTranscript = '';
   String? _statusError;
   double _soundLevel = 0.0;
+  double _sessionPeakLevel = 0.0;
   double _whisperProgress = 0.0;
   String _whisperStatusText = '';
   bool _applyAmbientNoiseFilter = true;
   int _hintIndex = 0;
   int _whisperSecondsLeft = 8;
+  int _sttRetryCount = 0;
+  DateTime? _sttSessionDeadline;
 
   Timer? _hintTimer;
   Timer? _autoRestartTimer;
@@ -65,7 +73,7 @@ class _Sami3aTabState extends State<Sami3aTab> with TickerProviderStateMixin {
   List<DetectionMatch> _liveCandidates = [];
   final List<DetectionMatch> _autoSessionFeed = [];
   int? _lastAutoGlobalAyah;
-  String _selectedArabicLocale = 'ar_SA';
+  String _selectedArabicLocale = kIsWeb ? 'ar-SA' : 'ar_SA';
 
   static const List<String> _listeningHints = [
     'Écoute en cours…',
@@ -105,11 +113,14 @@ class _Sami3aTabState extends State<Sami3aTab> with TickerProviderStateMixin {
     _breathController.dispose();
     _rippleController.dispose();
     _speech.stop();
+    _rawWebRecorder.cancel();
     _recorder.dispose();
     super.dispose();
   }
 
   Future<String> _resolveArabicLocale() async {
+    // Web Speech API requires strict BCP-47 hyphen tags (ar-SA) on Safari & Chrome
+    if (kIsWeb) return 'ar-SA';
     try {
       final locales = await _speech.locales();
       const preferred = ['ar_SA', 'ar-SA', 'ar_EG', 'ar-EG', 'ar_AE', 'ar_MA', 'ar'];
@@ -132,7 +143,9 @@ class _Sami3aTabState extends State<Sami3aTab> with TickerProviderStateMixin {
   // =========================================================================
   Future<void> _startListening({bool autoMode = false}) async {
     if (_isWhisperRecording || _isAnalyzingAudio) return;
-    await AudioPlayerController.instance.pause();
+    if (AudioPlayerController.instance.isPlaying) {
+      await AudioPlayerController.instance.pause();
+    }
 
     // If user selected Whisper IA mode (and not long-pressing for Auto-Sami3a), use Whisper recording!
     if (!autoMode && _repo.detectionMode == DetectionMode.whisperQuranAi) {
@@ -144,49 +157,34 @@ class _Sami3aTabState extends State<Sami3aTab> with TickerProviderStateMixin {
     _autoRestartTimer?.cancel();
     _sessionSoundLevels.clear();
     _sessionStartTime = DateTime.now();
+    _sttSessionDeadline = DateTime.now().add(const Duration(seconds: 15));
+    _sttRetryCount = 0;
 
     setState(() {
       _isAutoMode = autoMode;
       _notFoundState = false;
       _statusError = null;
       _liveTranscript = '';
+      _accumulatedTranscript = '';
       _liveCandidates = [];
       _hasOpenedMatchForSession = false;
+      _sessionPeakLevel = 0.0;
       _hintIndex = 0;
     });
 
-    final ok = await _speech.initialize(
-      onError: (e) {
-        if (!mounted) return;
-        if (_isAutoMode) {
-          _scheduleAutoRestart();
-          return;
-        }
-        _stopListeningInternal(
-          finalizeSearch: _liveTranscript.trim().isNotEmpty,
-          errorMessage: _liveTranscript.trim().isEmpty
-              ? 'Micro indisponible ou silence détecté (${e.errorMsg})'
-              : null,
-        );
-      },
-      onStatus: (status) {
-        if (!mounted) return;
-        if ((status == 'done' || status == 'notListening') && _isListening) {
-          if (_isAutoMode) {
-            _scheduleAutoRestart();
-          } else {
-            _stopListeningInternal(finalizeSearch: true);
-          }
-        }
-      },
-    );
+    if (!_speechInitialized) {
+      _speechInitialized = await _speech.initialize(
+        onError: _handleSttError,
+        onStatus: _handleSttStatus,
+      );
+    }
 
-    if (!ok) {
+    if (!_speechInitialized) {
       if (mounted) {
         setState(() {
           _isAutoMode = false;
           _statusError =
-              'Accès au micro ou reconnaissance vocale refusé. Utilisez la recherche par texte ou un fichier audio.';
+              'Reconnaissance vocale native indisponible sur ce navigateur. Essayez le mode Whisper Coran IA ci-dessous !';
         });
       }
       return;
@@ -208,93 +206,188 @@ class _Sami3aTabState extends State<Sami3aTab> with TickerProviderStateMixin {
     await _beginSttCycle();
   }
 
-  Future<void> _beginSttCycle() async {
-    _sessionStartTime = DateTime.now();
-    _sessionSoundLevels.clear();
+  void _handleSttError(dynamic e) {
+    if (!mounted || !_isListening || _hasOpenedMatchForSession) return;
+    final msg = '${e.errorMsg}'.toLowerCase();
+    final isTransient = msg.contains('no-speech') ||
+        msg.contains('no_match') ||
+        msg.contains('speech_timeout') ||
+        msg.contains('aborted') ||
+        msg.contains('network');
+    final stillInWindow = _sttSessionDeadline != null &&
+        DateTime.now().isBefore(_sttSessionDeadline!);
 
-    await _speech.listen(
-      localeId: _selectedArabicLocale,
-      listenFor: const Duration(seconds: 25),
-      pauseFor: const Duration(seconds: 4),
-      listenOptions: stt.SpeechListenOptions(
-        listenMode: stt.ListenMode.dictation,
-        partialResults: true,
-        cancelOnError: false,
-      ),
-      onSoundLevelChange: (level) {
-        if (!mounted || !_isListening) return;
-        final normalized = ((level + 2.0) / 12.0).clamp(0.0, 1.0);
-        _sessionSoundLevels.add(normalized);
-        if (_sessionSoundLevels.length > 200) _sessionSoundLevels.removeAt(0);
-        setState(() => _soundLevel = normalized);
-      },
-      onResult: (result) {
-        if (!mounted || (!_isAutoMode && _hasOpenedMatchForSession)) return;
-        final words = result.recognizedWords.trim();
-        if (words.isEmpty) return;
+    if (_isAutoMode) {
+      _scheduleAutoRestart();
+      return;
+    }
 
-        final rawMatches = _repo.engine.search(words, maxResults: 5);
-        final wordCount = words.split(RegExp(r'\s+')).length;
-        final elapsed = DateTime.now().difference(_sessionStartTime ?? DateTime.now());
-        final reciterPred = ReciterFingerprintService.analyzeTelemetry(
-          soundLevels: _sessionSoundLevels,
-          elapsed: elapsed,
-          wordCount: wordCount,
-        );
+    // Do NOT abort immediately on Safari's flaky 2-second "no-speech" timeout:
+    // silently restart up to 3 times while inside the active 15-second listening window!
+    if (isTransient && stillInWindow && _sttRetryCount < 3) {
+      _sttRetryCount++;
+      _scheduleSttContinue(delayMs: 260);
+      return;
+    }
 
-        final enriched = rawMatches
-            .map((m) => m.copyWith(
-                  source: _isAutoMode
-                      ? DetectionSource.autoSami3a
-                      : DetectionSource.nativeSpeech,
-                  reciterPrediction: reciterPred,
-                ))
-            .toList();
-
-        setState(() {
-          _liveTranscript = words;
-          _liveCandidates = enriched;
-        });
-
-        if (enriched.isEmpty) {
-          if (result.finalResult && !_isAutoMode) {
-            _stopListeningInternal(finalizeSearch: true);
-          }
-          return;
-        }
-
-        final top = enriched.first;
-        final secondConf = enriched.length > 1 ? enriched[1].confidence : 0.0;
-        final isClearWinner = (top.confidence - secondConf) >= 0.08 || top.confidence >= 0.93;
-
-        if (_isAutoMode) {
-          // Auto-Sami3a: silently log newly detected verses without interrupting listening!
-          if (top.confidence >= 0.80 &&
-              wordCount >= 3 &&
-              top.primaryAyah.globalNumber != _lastAutoGlobalAyah) {
-            _lastAutoGlobalAyah = top.primaryAyah.globalNumber;
-            HapticFeedback.lightImpact();
-            _repo.addHistory(top);
-            setState(() {
-              _autoSessionFeed.insert(0, top);
-              if (_autoSessionFeed.length > 15) _autoSessionFeed.removeLast();
-            });
-          }
-          if (result.finalResult) _scheduleAutoRestart();
-          return;
-        }
-
-        if ((top.confidence >= 0.88 && wordCount >= 3 && isClearWinner) ||
-            (result.finalResult && top.confidence >= 0.50)) {
-          _lockAndOpenMatch(enriched);
-          return;
-        }
-
-        if (result.finalResult) {
-          _stopListeningInternal(finalizeSearch: true);
-        }
-      },
+    final hasWords = _accumulatedTranscript.trim().isNotEmpty ||
+        _liveTranscript.trim().isNotEmpty;
+    _stopListeningInternal(
+      finalizeSearch: hasWords,
+      errorMessage: hasWords
+          ? null
+          : 'Aucun son clair capté en mode Rapide ($msg). Essayez Whisper Coran IA (idéal pour haut-parleur, TV ou iPhone).',
     );
+  }
+
+  void _handleSttStatus(String status) {
+    if (!mounted || !_isListening || _hasOpenedMatchForSession) return;
+    if (status == 'done' || status == 'notListening') {
+      if (_isAutoMode) {
+        _scheduleAutoRestart();
+        return;
+      }
+      // If we already have a solid match when STT stops, open it immediately!
+      if (_liveCandidates.isNotEmpty && _liveCandidates.first.confidence >= 0.56) {
+        _lockAndOpenMatch(_liveCandidates);
+        return;
+      }
+      // Otherwise, if still inside our 15s listening window, seamlessly continue listening
+      // instead of abruptly giving up on a short breath pause!
+      final stillInWindow = _sttSessionDeadline != null &&
+          DateTime.now().isBefore(_sttSessionDeadline!);
+      if (stillInWindow && _sttRetryCount < 3) {
+        _sttRetryCount++;
+        _scheduleSttContinue(delayMs: 240);
+      } else {
+        _stopListeningInternal(finalizeSearch: true);
+      }
+    }
+  }
+
+  void _scheduleSttContinue({int delayMs = 250}) {
+    _autoRestartTimer?.cancel();
+    _autoRestartTimer = Timer(Duration(milliseconds: delayMs), () {
+      if (mounted && _isListening && !_hasOpenedMatchForSession) {
+        _beginSttCycle();
+      }
+    });
+  }
+
+  Future<void> _beginSttCycle() async {
+    _sessionStartTime ??= DateTime.now();
+
+    try {
+      await _speech.listen(
+        localeId: _selectedArabicLocale,
+        listenFor: const Duration(seconds: 25),
+        pauseFor: const Duration(seconds: 5),
+        listenOptions: stt.SpeechListenOptions(
+          listenMode: stt.ListenMode.dictation,
+          partialResults: true,
+          cancelOnError: false,
+        ),
+        onSoundLevelChange: (level) {
+          if (!mounted || !_isListening) return;
+          final normalized = ((level + 2.0) / 12.0).clamp(0.0, 1.0);
+          if (normalized > _sessionPeakLevel) _sessionPeakLevel = normalized;
+          _sessionSoundLevels.add(normalized);
+          if (_sessionSoundLevels.length > 200) _sessionSoundLevels.removeAt(0);
+          setState(() => _soundLevel = normalized);
+        },
+        onResult: (result) {
+          if (!mounted || (!_isAutoMode && _hasOpenedMatchForSession)) return;
+          final words = result.recognizedWords.trim();
+          if (words.isEmpty) return;
+
+          // Combine accumulated phrase from earlier brief pauses + current segment
+          final combinedQuery = _accumulatedTranscript.isEmpty
+              ? words
+              : '$_accumulatedTranscript $words';
+          if (result.finalResult) {
+            _accumulatedTranscript = combinedQuery;
+          }
+
+          final directMatches = _repo.engine.search(words, maxResults: 5);
+          final combinedMatches = _accumulatedTranscript.isNotEmpty
+              ? _repo.engine.search(combinedQuery, maxResults: 5)
+              : directMatches;
+          final rawMatches = (combinedMatches.isNotEmpty &&
+                  (directMatches.isEmpty ||
+                      combinedMatches.first.confidence >=
+                          directMatches.first.confidence))
+              ? combinedMatches
+              : directMatches;
+
+          final displayTranscript = combinedQuery;
+          final wordCount = displayTranscript.split(RegExp(r'\s+')).length;
+          final elapsed =
+              DateTime.now().difference(_sessionStartTime ?? DateTime.now());
+          final reciterPred = ReciterFingerprintService.analyzeTelemetry(
+            soundLevels: _sessionSoundLevels,
+            elapsed: elapsed,
+            wordCount: wordCount,
+          );
+
+          final enriched = rawMatches
+              .map((m) => m.copyWith(
+                    source: _isAutoMode
+                        ? DetectionSource.autoSami3a
+                        : DetectionSource.nativeSpeech,
+                    reciterPrediction: reciterPred,
+                  ))
+              .toList();
+
+          setState(() {
+            _liveTranscript = displayTranscript;
+            if (enriched.isNotEmpty) {
+              _liveCandidates = enriched;
+            }
+          });
+
+          if (enriched.isEmpty) return;
+
+          final top = enriched.first;
+          final secondConf = enriched.length > 1 ? enriched[1].confidence : 0.0;
+          final isClearWinner =
+              (top.confidence - secondConf) >= 0.08 || top.confidence >= 0.90;
+
+          if (_isAutoMode) {
+            if (top.confidence >= 0.78 &&
+                wordCount >= 3 &&
+                top.primaryAyah.globalNumber != _lastAutoGlobalAyah) {
+              _lastAutoGlobalAyah = top.primaryAyah.globalNumber;
+              HapticFeedback.lightImpact();
+              _repo.addHistory(top);
+              setState(() {
+                _autoSessionFeed.insert(0, top);
+                if (_autoSessionFeed.length > 15) _autoSessionFeed.removeLast();
+              });
+            }
+            if (result.finalResult) {
+              _accumulatedTranscript = '';
+              _scheduleAutoRestart();
+            }
+            return;
+          }
+
+          if ((top.confidence >= 0.84 && wordCount >= 3 && isClearWinner) ||
+              (result.finalResult && top.confidence >= 0.56)) {
+            _lockAndOpenMatch(enriched);
+            return;
+          }
+        },
+      );
+    } catch (_) {
+      if (mounted && _isListening) {
+        _stopListeningInternal(
+          finalizeSearch: _liveCandidates.isNotEmpty,
+          errorMessage: _liveCandidates.isEmpty
+              ? 'Micro indisponible en mode Rapide. Essayez Whisper Coran IA ci-dessous.'
+              : null,
+        );
+      }
+    }
   }
 
   void _scheduleAutoRestart() {
@@ -351,21 +444,14 @@ class _Sami3aTabState extends State<Sami3aTab> with TickerProviderStateMixin {
       return;
     }
 
-    final hasPerm = await _recorder.hasPermission();
-    if (!hasPerm) {
-      setState(() {
-        _statusError = 'Permission micro requise pour enregistrer en mode Whisper IA.';
-      });
-      return;
-    }
-
     HapticFeedback.mediumImpact();
     _sessionSoundLevels.clear();
     _sessionStartTime = DateTime.now();
+    _sessionPeakLevel = 0.0;
 
     setState(() {
       _isWhisperRecording = true;
-      _whisperSecondsLeft = 8;
+      _whisperSecondsLeft = 9;
       _notFoundState = false;
       _statusError = null;
       _liveTranscript = '';
@@ -374,30 +460,60 @@ class _Sami3aTabState extends State<Sami3aTab> with TickerProviderStateMixin {
     });
     _rippleController.repeat();
 
-    final ext = kIsWeb ? 'opus' : 'm4a';
-    final config = RecordConfig(
-      encoder: kIsWeb ? AudioEncoder.opus : AudioEncoder.aacLc,
-      sampleRate: 16000,
-      numChannels: 1,
-    );
-
-    try {
-      await _recorder.start(
-        config,
-        path: kIsWeb ? '' : '/tmp/sami3a_clip.$ext',
+    // On Web (especially iOS Safari PWA!), capture raw 16 kHz PCM via Web Audio API with
+    // noiseSuppression: false & echoCancellation: false so melodic Quran recitation from
+    // speakers/TV/mosque is NEVER muted and MediaRecorder Opus incompatibility never hits!
+    if (kIsWeb && _rawWebRecorder.isSupported) {
+      _usingRawWebRecorder = true;
+      try {
+        await _rawWebRecorder.start(
+          onLevel: (norm) {
+            if (!mounted || !_isWhisperRecording) return;
+            if (norm > _sessionPeakLevel) _sessionPeakLevel = norm;
+            _sessionSoundLevels.add(norm);
+            if (_sessionSoundLevels.length > 200) _sessionSoundLevels.removeAt(0);
+            setState(() => _soundLevel = norm);
+          },
+        );
+      } catch (e) {
+        _cancelWhisperRecording(
+          error:
+              'Accès au micro refusé ou indisponible. Vérifiez les réglages Safari / iOS du microphone.',
+        );
+        return;
+      }
+    } else {
+      _usingRawWebRecorder = false;
+      final hasPerm = await _recorder.hasPermission();
+      if (!hasPerm) {
+        _cancelWhisperRecording(
+          error: 'Permission micro requise pour enregistrer en mode Whisper IA.',
+        );
+        return;
+      }
+      const config = RecordConfig(
+        encoder: AudioEncoder.aacLc,
+        sampleRate: 16000,
+        numChannels: 1,
       );
-    } catch (e) {
-      _cancelWhisperRecording(error: 'Impossible de démarrer l\'enregistrement : $e');
-      return;
-    }
+      try {
+        await _recorder.start(config, path: '/tmp/sami3a_clip.m4a');
+      } catch (e) {
+        _cancelWhisperRecording(error: 'Impossible de démarrer l\'enregistrement : $e');
+        return;
+      }
 
-    _ampSub?.cancel();
-    _ampSub = _recorder.onAmplitudeChanged(const Duration(milliseconds: 120)).listen((amp) {
-      if (!mounted || !_isWhisperRecording) return;
-      final norm = ((amp.current + 50.0) / 50.0).clamp(0.0, 1.0);
-      _sessionSoundLevels.add(norm);
-      setState(() => _soundLevel = norm);
-    });
+      _ampSub?.cancel();
+      _ampSub = _recorder
+          .onAmplitudeChanged(const Duration(milliseconds: 120))
+          .listen((amp) {
+        if (!mounted || !_isWhisperRecording) return;
+        final norm = ((amp.current + 50.0) / 50.0).clamp(0.0, 1.0);
+        if (norm > _sessionPeakLevel) _sessionPeakLevel = norm;
+        _sessionSoundLevels.add(norm);
+        setState(() => _soundLevel = norm);
+      });
+    }
 
     _whisperCountdownTimer?.cancel();
     _whisperCountdownTimer = Timer.periodic(const Duration(seconds: 1), (t) {
@@ -419,6 +535,37 @@ class _Sami3aTabState extends State<Sami3aTab> with TickerProviderStateMixin {
     _ampSub?.cancel();
 
     final elapsed = DateTime.now().difference(_sessionStartTime ?? DateTime.now());
+
+    if (_usingRawWebRecorder) {
+      final result = await _rawWebRecorder.stop();
+      if (!mounted) return;
+      if (result == null || !result.heardAudio) {
+        _cancelWhisperRecording(
+          error:
+              'Silence détecté dans le micro. Vérifiez que le son est audible et réessayez (approchez le téléphone de la source).',
+        );
+        return;
+      }
+
+      setState(() {
+        _isWhisperRecording = false;
+        _isAnalyzingAudio = true;
+        _soundLevel = 0.0;
+      });
+
+      try {
+        await _processAudioBytesWithWhisper(
+          bytes: result.wavBytes,
+          predecodedPcm16k: result.pcm16k,
+          filename: 'sami3a_rec.wav',
+          elapsed: elapsed,
+        );
+      } catch (e) {
+        _cancelWhisperRecording(error: e.toString().replaceFirst('Exception: ', ''));
+      }
+      return;
+    }
+
     final path = await _recorder.stop();
     if (!mounted) return;
 
@@ -457,7 +604,10 @@ class _Sami3aTabState extends State<Sami3aTab> with TickerProviderStateMixin {
     _ampSub?.cancel();
     _rippleController.stop();
     _rippleController.reset();
-    _recorder.stop();
+    _rawWebRecorder.cancel();
+    if (!_usingRawWebRecorder) {
+      _recorder.stop();
+    }
     if (!mounted) return;
     setState(() {
       _isWhisperRecording = false;
@@ -507,6 +657,7 @@ class _Sami3aTabState extends State<Sami3aTab> with TickerProviderStateMixin {
 
   Future<void> _processAudioBytesWithWhisper({
     required Uint8List bytes,
+    Float32List? predecodedPcm16k,
     required String filename,
     required Duration elapsed,
   }) async {
@@ -519,6 +670,7 @@ class _Sami3aTabState extends State<Sami3aTab> with TickerProviderStateMixin {
 
     final whisperRes = await QuranWhisperService.transcribeAudio(
       audioBytes: bytes,
+      predecodedPcm16k: predecodedPcm16k,
       filename: filename,
       provider: _repo.whisperProvider,
       apiKey: _repo.whisperApiKey,
@@ -792,12 +944,15 @@ class _Sami3aTabState extends State<Sami3aTab> with TickerProviderStateMixin {
                                 ),
                               ),
                             ),
-                            title: Text(
-                              m.primaryAyah.textUthmani,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              textDirection: TextDirection.rtl,
-                              style: Sami3aTypography.quran(fontSize: 18, height: 1.5),
+                            title: Padding(
+                              padding: const EdgeInsets.only(bottom: 4),
+                              child: Text(
+                                m.primaryAyah.textUthmani,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                textDirection: TextDirection.rtl,
+                                style: Sami3aTypography.quran(fontSize: 18, height: 1.7),
+                              ),
                             ),
                             subtitle: Text(
                               m.referenceLabel,
@@ -1273,300 +1428,371 @@ class _Sami3aTabState extends State<Sami3aTab> with TickerProviderStateMixin {
         ),
       ),
       child: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20),
-          child: Column(
-            children: [
-              const SizedBox(height: 8),
+        bottom: false,
+        child: ListenableBuilder(
+          listenable: AudioPlayerController.instance,
+          builder: (context, _) {
+            final hasMini = AudioPlayerController.instance.hasTrack;
+            final bottomInset = hasMini ? 210.0 : 102.0;
 
-              // Shazam Top Bar: Historique (left) · Status Pill (center) · Réglages IA & Texte (right)
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  _TopIconButton(
-                    icon: Icons.library_music_rounded,
-                    label: 'Historique',
-                    badgeCount: _repo.history.length,
-                    onTap: _openHistorySheet,
-                  ),
-                  _buildEngineStatusPill(),
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      _TopIconButton(
-                        icon: Icons.tune_rounded,
-                        label: 'IA',
-                        accentDot: _repo.detectionMode == DetectionMode.whisperQuranAi,
-                        onTap: _openAiSettingsSheet,
-                      ),
-                      const SizedBox(width: 8),
-                      _TopIconButton(
-                        icon: Icons.search_rounded,
-                        label: 'Texte',
-                        onTap: _openTextSearchModal,
-                      ),
-                    ],
-                  ),
-                ],
-              ),
+            return LayoutBuilder(
+              builder: (context, constraints) {
+                final usableHeight = constraints.maxHeight - bottomInset;
+                final compact = usableHeight < 540;
+                final orbStageSize = compact ? 216.0 : 254.0;
+                final orbBtnSize = compact ? 150.0 : 172.0;
+                final emblemSize = compact ? 100.0 : 114.0;
 
-              const SizedBox(height: 12),
-
-              // Mode Selector Strip: Rapide | Whisper IA | Auto-Sami3a
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  _ModeChip(
-                    icon: Icons.bolt_rounded,
-                    label: 'Rapide',
-                    selected: !_isAutoMode && _repo.detectionMode == DetectionMode.hybridNative,
-                    onTap: () {
-                      if (_isAutoMode) _stopListeningInternal(finalizeSearch: false);
-                      _repo.updateAiConfig(detectionMode: DetectionMode.hybridNative);
-                    },
-                  ),
-                  const SizedBox(width: 6),
-                  _ModeChip(
-                    icon: Icons.psychology_rounded,
-                    label: 'Whisper IA',
-                    selected: !_isAutoMode && _repo.detectionMode == DetectionMode.whisperQuranAi,
-                    onTap: () {
-                      if (_isAutoMode) _stopListeningInternal(finalizeSearch: false);
-                      _repo.updateAiConfig(detectionMode: DetectionMode.whisperQuranAi);
-                    },
-                  ),
-                  const SizedBox(width: 6),
-                  _ModeChip(
-                    icon: Icons.all_inclusive_rounded,
-                    label: 'Auto',
-                    selected: _isAutoMode,
-                    activeColor: Sami3aColors.emerald,
-                    onTap: _onOrbLongPress,
-                  ),
-                ],
-              ),
-
-              const Spacer(flex: 1),
-
-              // Dynamic Headline Prompt
-              AnimatedSwitcher(
-                duration: const Duration(milliseconds: 280),
-                child: Column(
-                  key: ValueKey('${_isListening}_${_isAutoMode}_${_isWhisperRecording}_${_isAnalyzingAudio}_$_hintIndex'),
-                  children: [
-                    Text(
-                      _isAnalyzingAudio
-                          ? 'Analyse Whisper Coran…'
-                          : _isWhisperRecording
-                              ? 'Capture audio (${_whisperSecondsLeft}s)…'
-                              : _isAutoMode
-                                  ? 'Auto-Sami3a actif'
-                                  : _isListening
-                                      ? _listeningHints[_hintIndex]
-                                      : 'Toucher pour Sami3a',
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 23,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: -0.3,
-                      ),
+                return SingleChildScrollView(
+                  padding: EdgeInsets.fromLTRB(18, 6, 18, bottomInset),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      minHeight: max(0.0, usableHeight - 6),
                     ),
-                    const SizedBox(height: 5),
-                    Text(
-                      _isAnalyzingAudio
-                          ? (_whisperStatusText.isNotEmpty
-                              ? _whisperStatusText
-                              : 'Analyse Whisper Coran IA en cours…')
-                          : _isAutoMode
-                              ? 'Écoute continue · chaque verset détecté est enregistré'
-                              : _isWhisperRecording
-                                  ? 'Touchez l\'orbe pour envoyer immédiatement'
-                                  : _isListening
-                                      ? 'Récitez ou faites écouter un verset du Coran'
-                                      : (_repo.detectionMode == DetectionMode.whisperQuranAi
-                                          ? 'Whisper Coran IA prêt · sans clé API · filtre vocal actif'
-                                          : 'Appui long pour Auto-Sami3a · 100 % hors-ligne'),
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.65),
-                        fontSize: 13,
-                      ),
-                    ),
-                    if (_isAnalyzingAudio) ...[
-                      const SizedBox(height: 10),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 44),
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(6),
-                          child: LinearProgressIndicator(
-                            value: _whisperProgress > 0.05 ? _whisperProgress : null,
-                            minHeight: 5,
-                            backgroundColor: Colors.white12,
-                            color: Sami3aColors.shazamCyan,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-
-              const SizedBox(height: 22),
-
-              // THE ICONIC SHAZAM HERO ORB + AUDIO-REACTIVE RIPPLES
-              SizedBox(
-                width: 268,
-                height: 268,
-                child: RepaintBoundary(
-                  child: Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    if (isActive)
-                      AnimatedBuilder(
-                        animation: _rippleController,
-                        builder: (_, _) {
-                          final ringColor =
-                              _isAutoMode ? Sami3aColors.emerald : Sami3aColors.shazamCyan;
-                          return Stack(
-                            alignment: Alignment.center,
-                            children: List.generate(4, (i) {
-                              final t = (_rippleController.value + i * 0.25) % 1.0;
-                              final levelBoost = _soundLevel * 36.0;
-                              final size = 168.0 + (t * (96.0 + levelBoost));
-                              final opacity = ((1.0 - t) * (0.42 + _soundLevel * 0.3))
-                                  .clamp(0.0, 0.75);
-                              return Container(
-                                width: size,
-                                height: size,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  border: Border.all(
-                                    color: ringColor.withValues(alpha: opacity * 0.9),
-                                    width: 2.0,
-                                  ),
-                                  color: ringColor.withValues(alpha: opacity * 0.2),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            // Shazam Top Bar: Historique (left) · Status Pill (center) · Réglages IA & Texte (right)
+                            Row(
+                              children: [
+                                _TopIconButton(
+                                  icon: Icons.library_music_rounded,
+                                  label: 'Historique',
+                                  badgeCount: _repo.history.length,
+                                  onTap: _openHistorySheet,
                                 ),
-                              );
-                            }),
-                          );
-                        },
-                      )
-                    else
-                      AnimatedBuilder(
-                        animation: _breathController,
-                        builder: (_, _) {
-                          final v = Curves.easeInOut.transform(_breathController.value);
-                          return Container(
-                            width: 198 + v * 18,
-                            height: 198 + v * 18,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: Sami3aColors.shazamBlue
-                                  .withValues(alpha: 0.12 + v * 0.08),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: Center(
+                                    child: FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      child: _buildEngineStatusPill(),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                _TopIconButton(
+                                  icon: Icons.tune_rounded,
+                                  label: 'IA',
+                                  accentDot: _repo.detectionMode == DetectionMode.whisperQuranAi,
+                                  onTap: _openAiSettingsSheet,
+                                ),
+                                const SizedBox(width: 6),
+                                _TopIconButton(
+                                  icon: Icons.search_rounded,
+                                  label: 'Texte',
+                                  onTap: _openTextSearchModal,
+                                ),
+                              ],
                             ),
-                          );
-                        },
-                      ),
 
-                    AnimatedBuilder(
-                      animation: Listenable.merge([_breathController, _rippleController]),
-                      builder: (_, _) {
-                        final breath = Curves.easeInOut.transform(_breathController.value);
-                        final baseScale = isActive
-                            ? 1.0 +
-                                (_soundLevel * 0.09) +
-                                (sin(_rippleController.value * 2 * pi) * 0.02)
-                            : 1.0 + (breath * 0.05);
-                        final scale = _isOrbPressed ? baseScale * 0.93 : baseScale;
+                            const SizedBox(height: 10),
 
-                        final orbColors = _isAutoMode
-                            ? const [Color(0xFF28E0A8), Color(0xFF009E7A), Color(0xFF005C53)]
-                            : const [
-                                Color(0xFF28B5FF),
-                                Sami3aColors.shazamBlue,
-                                Color(0xFF0052D4),
-                              ];
-
-                        return Transform.scale(
-                          scale: scale,
-                          child: GestureDetector(
-                            onTapDown: (_) => setState(() => _isOrbPressed = true),
-                            onTapUp: (_) => setState(() => _isOrbPressed = false),
-                            onTapCancel: () => setState(() => _isOrbPressed = false),
-                            onTap: _onOrbTap,
-                            onLongPress: _onOrbLongPress,
-                            child: Container(
-                              width: 176,
-                              height: 176,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                gradient: LinearGradient(
-                                  begin: Alignment.topLeft,
-                                  end: Alignment.bottomRight,
-                                  colors: orbColors,
+                            // Mode Selector Strip: Rapide | Whisper IA | Auto-Sami3a
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                _ModeChip(
+                                  icon: Icons.bolt_rounded,
+                                  label: 'Rapide',
+                                  selected: !_isAutoMode &&
+                                      _repo.detectionMode == DetectionMode.hybridNative,
+                                  onTap: () {
+                                    if (_isAutoMode) {
+                                      _stopListeningInternal(finalizeSearch: false);
+                                    }
+                                    _repo.updateAiConfig(
+                                        detectionMode: DetectionMode.hybridNative);
+                                  },
                                 ),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: (_isAutoMode
+                                const SizedBox(width: 6),
+                                _ModeChip(
+                                  icon: Icons.psychology_rounded,
+                                  label: 'Whisper IA',
+                                  selected: !_isAutoMode &&
+                                      _repo.detectionMode == DetectionMode.whisperQuranAi,
+                                  onTap: () {
+                                    if (_isAutoMode) {
+                                      _stopListeningInternal(finalizeSearch: false);
+                                    }
+                                    _repo.updateAiConfig(
+                                        detectionMode: DetectionMode.whisperQuranAi);
+                                  },
+                                ),
+                                const SizedBox(width: 6),
+                                _ModeChip(
+                                  icon: Icons.all_inclusive_rounded,
+                                  label: 'Auto',
+                                  selected: _isAutoMode,
+                                  activeColor: Sami3aColors.emerald,
+                                  onTap: _onOrbLongPress,
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+
+                        // Center Hero Headline + Iconic Shazam Orb
+                        Padding(
+                          padding: EdgeInsets.symmetric(vertical: compact ? 8 : 14),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              AnimatedSwitcher(
+                                duration: const Duration(milliseconds: 280),
+                                child: Column(
+                                  key: ValueKey(
+                                      '${_isListening}_${_isAutoMode}_${_isWhisperRecording}_${_isAnalyzingAudio}_$_hintIndex'),
+                                  children: [
+                                    Text(
+                                      _isAnalyzingAudio
+                                          ? 'Analyse Whisper Coran…'
+                                          : _isWhisperRecording
+                                              ? 'Capture audio (${_whisperSecondsLeft}s)…'
+                                              : _isAutoMode
+                                                  ? 'Auto-Sami3a actif'
+                                                  : _isListening
+                                                      ? _listeningHints[_hintIndex]
+                                                      : 'Toucher pour Sami3a',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        color: Colors.white,
+                                        fontSize: compact ? 20.5 : 23,
+                                        fontWeight: FontWeight.w800,
+                                        letterSpacing: -0.3,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      _isAnalyzingAudio
+                                          ? (_whisperStatusText.isNotEmpty
+                                              ? _whisperStatusText
+                                              : 'Analyse Whisper Coran IA en cours…')
+                                          : _isAutoMode
+                                              ? 'Écoute continue · chaque verset détecté est enregistré'
+                                              : _isWhisperRecording
+                                                  ? (_sessionPeakLevel > 0.06
+                                                      ? 'Signal audio capté ✓ · Touchez l\'orbe pour analyser'
+                                                      : 'Approchez le micro du son… Touchez pour envoyer')
+                                                  : _isListening
+                                                      ? 'Récitez ou faites écouter un verset du Coran'
+                                                      : (_repo.detectionMode ==
+                                                              DetectionMode.whisperQuranAi
+                                                          ? 'Whisper Coran IA prêt · Audio brut (TV / Mosquée / Voix)'
+                                                          : 'Appui long pour Auto-Sami3a · 100 % hors-ligne'),
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        color: _isWhisperRecording && _sessionPeakLevel > 0.06
                                             ? Sami3aColors.emerald
-                                            : (isActive
-                                                ? Sami3aColors.shazamCyan
-                                                : Sami3aColors.shazamBlue))
-                                        .withValues(alpha: isActive ? 0.6 : 0.45),
-                                    blurRadius: isActive ? 42 : 30,
-                                    spreadRadius: isActive ? 5 : 2,
-                                  ),
-                                ],
-                                border: Border.all(
-                                  color: Colors.white.withValues(alpha: 0.35),
-                                  width: 2,
-                                ),
-                              ),
-                              child: Center(
-                                child: _isAnalyzingAudio
-                                    ? const SizedBox(
-                                        width: 48,
-                                        height: 48,
-                                        child: CircularProgressIndicator(
-                                          color: Colors.white,
-                                          strokeWidth: 3.5,
-                                        ),
-                                      )
-                                    : SizedBox(
-                                        width: 118,
-                                        height: 118,
-                                        child: CustomPaint(
-                                          painter: Sami3aEmblemPainter(
-                                            color: Colors.white,
-                                            progress: isActive
-                                                ? _rippleController.value
-                                                : _breathController.value,
+                                            : Colors.white.withValues(alpha: 0.68),
+                                        fontSize: 12.5,
+                                        fontWeight:
+                                            _isWhisperRecording && _sessionPeakLevel > 0.06
+                                                ? FontWeight.w700
+                                                : FontWeight.w400,
+                                      ),
+                                    ),
+                                    if (_isAnalyzingAudio) ...[
+                                      const SizedBox(height: 10),
+                                      Padding(
+                                        padding: const EdgeInsets.symmetric(horizontal: 36),
+                                        child: ClipRRect(
+                                          borderRadius: BorderRadius.circular(6),
+                                          child: LinearProgressIndicator(
+                                            value:
+                                                _whisperProgress > 0.05 ? _whisperProgress : null,
+                                            minHeight: 5,
+                                            backgroundColor: Colors.white12,
+                                            color: Sami3aColors.shazamCyan,
                                           ),
                                         ),
                                       ),
+                                    ],
+                                  ],
+                                ),
                               ),
-                            ),
+
+                              SizedBox(height: compact ? 10 : 18),
+
+                              // THE ICONIC SHAZAM HERO ORB + AUDIO-REACTIVE RIPPLES
+                              SizedBox(
+                                width: orbStageSize,
+                                height: orbStageSize,
+                                child: RepaintBoundary(
+                                  child: Stack(
+                                    alignment: Alignment.center,
+                                    children: [
+                                      if (isActive)
+                                        AnimatedBuilder(
+                                          animation: _rippleController,
+                                          builder: (_, _) {
+                                            final ringColor = _isAutoMode
+                                                ? Sami3aColors.emerald
+                                                : Sami3aColors.shazamCyan;
+                                            return Stack(
+                                              alignment: Alignment.center,
+                                              children: List.generate(4, (i) {
+                                                final t =
+                                                    (_rippleController.value + i * 0.25) % 1.0;
+                                                final levelBoost = _soundLevel * 32.0;
+                                                final size = (orbBtnSize - 6) +
+                                                    (t * ((orbStageSize - orbBtnSize) +
+                                                        levelBoost));
+                                                final opacity = ((1.0 - t) *
+                                                        (0.42 + _soundLevel * 0.3))
+                                                    .clamp(0.0, 0.75);
+                                                return Container(
+                                                  width: size.clamp(orbBtnSize, orbStageSize),
+                                                  height: size.clamp(orbBtnSize, orbStageSize),
+                                                  decoration: BoxDecoration(
+                                                    shape: BoxShape.circle,
+                                                    border: Border.all(
+                                                      color: ringColor.withValues(
+                                                          alpha: opacity * 0.9),
+                                                      width: 2.0,
+                                                    ),
+                                                    color: ringColor.withValues(
+                                                        alpha: opacity * 0.2),
+                                                  ),
+                                                );
+                                              }),
+                                            );
+                                          },
+                                        )
+                                      else
+                                        AnimatedBuilder(
+                                          animation: _breathController,
+                                          builder: (_, _) {
+                                            final v = Curves.easeInOut
+                                                .transform(_breathController.value);
+                                            final halo = (orbBtnSize + 20) + v * 16;
+                                            return Container(
+                                              width: halo,
+                                              height: halo,
+                                              decoration: BoxDecoration(
+                                                shape: BoxShape.circle,
+                                                color: Sami3aColors.shazamBlue
+                                                    .withValues(alpha: 0.12 + v * 0.08),
+                                              ),
+                                            );
+                                          },
+                                        ),
+
+                                      AnimatedBuilder(
+                                        animation: Listenable.merge(
+                                            [_breathController, _rippleController]),
+                                        builder: (_, _) {
+                                          final breath = Curves.easeInOut
+                                              .transform(_breathController.value);
+                                          final baseScale = isActive
+                                              ? 1.0 +
+                                                  (_soundLevel * 0.08) +
+                                                  (sin(_rippleController.value * 2 * pi) * 0.02)
+                                              : 1.0 + (breath * 0.045);
+                                          final scale =
+                                              _isOrbPressed ? baseScale * 0.93 : baseScale;
+
+                                          final orbColors = _isAutoMode
+                                              ? const [
+                                                  Color(0xFF28E0A8),
+                                                  Color(0xFF009E7A),
+                                                  Color(0xFF005C53),
+                                                ]
+                                              : const [
+                                                  Color(0xFF28B5FF),
+                                                  Sami3aColors.shazamBlue,
+                                                  Color(0xFF0052D4),
+                                                ];
+
+                                          return Transform.scale(
+                                            scale: scale,
+                                            child: GestureDetector(
+                                              onTapDown: (_) =>
+                                                  setState(() => _isOrbPressed = true),
+                                              onTapUp: (_) =>
+                                                  setState(() => _isOrbPressed = false),
+                                              onTapCancel: () =>
+                                                  setState(() => _isOrbPressed = false),
+                                              onTap: _onOrbTap,
+                                              onLongPress: _onOrbLongPress,
+                                              child: Container(
+                                                width: orbBtnSize,
+                                                height: orbBtnSize,
+                                                decoration: BoxDecoration(
+                                                  shape: BoxShape.circle,
+                                                  gradient: LinearGradient(
+                                                    begin: Alignment.topLeft,
+                                                    end: Alignment.bottomRight,
+                                                    colors: orbColors,
+                                                  ),
+                                                  boxShadow: [
+                                                    BoxShadow(
+                                                      color: (_isAutoMode
+                                                              ? Sami3aColors.emerald
+                                                              : (isActive
+                                                                  ? Sami3aColors.shazamCyan
+                                                                  : Sami3aColors.shazamBlue))
+                                                          .withValues(
+                                                              alpha: isActive ? 0.6 : 0.45),
+                                                      blurRadius: isActive ? 40 : 28,
+                                                      spreadRadius: isActive ? 4 : 2,
+                                                    ),
+                                                  ],
+                                                  border: Border.all(
+                                                    color: Colors.white.withValues(alpha: 0.35),
+                                                    width: 2,
+                                                  ),
+                                                ),
+                                                child: Center(
+                                                  child: _isAnalyzingAudio
+                                                      ? const SizedBox(
+                                                          width: 46,
+                                                          height: 46,
+                                                          child: CircularProgressIndicator(
+                                                            color: Colors.white,
+                                                            strokeWidth: 3.5,
+                                                          ),
+                                                        )
+                                                      : SizedBox(
+                                                          width: emblemSize,
+                                                          height: emblemSize,
+                                                          child: CustomPaint(
+                                                            painter: Sami3aEmblemPainter(
+                                                              color: Colors.white,
+                                                              progress: isActive
+                                                                  ? _rippleController.value
+                                                                  : _breathController.value,
+                                                            ),
+                                                          ),
+                                                        ),
+                                                ),
+                                              ),
+                                            ),
+                                          );
+                                        },
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
-                        );
-                      },
+                        ),
+
+                        AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 260),
+                          child: _buildBottomPanel(lastHistory),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
-                ),
-              ),
-
-              const SizedBox(height: 14),
-
-              AnimatedSwitcher(
-                duration: const Duration(milliseconds: 260),
-                child: _buildBottomPanel(lastHistory),
-              ),
-
-              const Spacer(flex: 1),
-              const SizedBox(height: 76),
-            ],
-          ),
+                  ),
+                );
+              },
+            );
+          },
         ),
       ),
     );
@@ -1747,8 +1973,10 @@ class _Sami3aTabState extends State<Sami3aTab> with TickerProviderStateMixin {
               ),
             ),
             const SizedBox(height: 10),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
+            Wrap(
+              alignment: WrapAlignment.center,
+              spacing: 8,
+              runSpacing: 8,
               children: [
                 ElevatedButton.icon(
                   onPressed: () => _startListening(),
@@ -1759,7 +1987,21 @@ class _Sami3aTabState extends State<Sami3aTab> with TickerProviderStateMixin {
                   icon: const Icon(Icons.mic_rounded, size: 16),
                   label: const Text('Réessayer'),
                 ),
-                const SizedBox(width: 8),
+                if (_repo.detectionMode != DetectionMode.whisperQuranAi)
+                  ElevatedButton.icon(
+                    onPressed: () async {
+                      await _repo.updateAiConfig(
+                        detectionMode: DetectionMode.whisperQuranAi,
+                      );
+                      if (mounted) _startListening();
+                    },
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Sami3aColors.emerald,
+                      foregroundColor: Colors.black,
+                    ),
+                    icon: const Icon(Icons.psychology_rounded, size: 16),
+                    label: const Text('Mode Whisper IA'),
+                  ),
                 OutlinedButton.icon(
                   onPressed: _openTextSearchModal,
                   style: OutlinedButton.styleFrom(

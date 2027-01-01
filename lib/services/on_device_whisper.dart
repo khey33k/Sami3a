@@ -9,11 +9,13 @@ class OnDeviceWhisperEngine {
 
   static Future<String> transcribeAudio({
     required Uint8List audioBytes,
+    Float32List? predecodedPcm16k,
     bool applyNoiseFilter = true,
     void Function(double progress, String status)? onProgress,
   }) {
     return impl.transcribeOnDevice(
       audioBytes: audioBytes,
+      predecodedPcm16k: predecodedPcm16k,
       applyNoiseFilter: applyNoiseFilter,
       onProgress: onProgress,
     );

@@ -111,35 +111,38 @@ class MawaqitSolarDial extends StatelessWidget {
                 ),
 
                 // Floating Frosted Prayer Pills positioned cleanly in their astronomical quadrants
+                // Adaptive horizontal offset prevents Duhr & Asr from colliding even at 360px widths
                 _buildPrayerPill(
                   kind: PrayerKind.sunrise,
                   left: dialSize * 0.125,
-                  top: dialSize * 0.225,
+                  top: dialSize * 0.22,
                 ),
                 _buildPrayerPill(
                   kind: PrayerKind.fajr,
                   left: dialSize * 0.125,
-                  top: dialSize * 0.425,
+                  top: dialSize * 0.435,
                 ),
                 _buildPrayerPill(
                   kind: PrayerKind.dhuhr,
-                  left: dialSize * 0.455,
-                  top: dialSize * 0.17,
+                  left: nextPrayerKind == PrayerKind.asr
+                      ? dialSize * 0.36
+                      : dialSize * 0.415,
+                  top: dialSize * 0.165,
                 ),
                 _buildPrayerPill(
                   kind: PrayerKind.asr,
-                  right: dialSize * 0.125,
-                  top: dialSize * 0.17,
+                  right: dialSize * 0.12,
+                  top: dialSize * 0.165,
                 ),
                 _buildPrayerPill(
                   kind: PrayerKind.maghrib,
-                  right: dialSize * 0.125,
-                  top: dialSize * 0.39,
+                  right: dialSize * 0.12,
+                  top: dialSize * 0.40,
                 ),
                 _buildPrayerPill(
                   kind: PrayerKind.isha,
-                  right: dialSize * 0.125,
-                  bottom: dialSize * 0.21,
+                  right: dialSize * 0.12,
+                  bottom: dialSize * 0.195,
                 ),
               ],
             ),

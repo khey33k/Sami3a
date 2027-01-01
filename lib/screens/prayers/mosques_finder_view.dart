@@ -1,6 +1,7 @@
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../services/audio_player_controller.dart';
 import '../../services/location_and_mosque_service.dart';
 import '../../services/prayer_times_calculator.dart';
 import '../../theme/sami3a_theme.dart';
@@ -36,7 +37,7 @@ class _MosquesFinderViewState extends State<MosquesFinderView> {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: _ctrl,
+      listenable: Listenable.merge([_ctrl, AudioPlayerController.instance]),
       builder: (context, _) {
         final q = _query.trim().toLowerCase();
         final mosques = _ctrl.nearbyMosques.where((m) {
@@ -296,7 +297,12 @@ class _MosquesFinderViewState extends State<MosquesFinderView> {
             // Mosque Cards List (Mawaqit bottom sheet style with 5 times + Iqama + Add button)
             Expanded(
               child: ListView.builder(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 150),
+                padding: EdgeInsets.fromLTRB(
+                  16,
+                  0,
+                  16,
+                  AudioPlayerController.instance.hasTrack ? 210.0 : 116.0,
+                ),
                 itemCount: mosques.length,
                 itemBuilder: (_, i) {
                   final m = mosques[i];

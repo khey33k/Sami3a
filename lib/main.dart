@@ -120,6 +120,7 @@ class _MainNavigatorState extends State<MainNavigator> {
         ],
       ),
       bottomNavigationBar: SafeArea(
+        top: false,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [

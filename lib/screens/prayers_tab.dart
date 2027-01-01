@@ -630,7 +630,7 @@ class _PrayersTabState extends State<PrayersTab> {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: _ctrl,
+      listenable: Listenable.merge([_ctrl, AudioPlayerController.instance]),
       builder: (context, _) {
         final today = _ctrl.scheduleFor(_now);
         final tomorrow = _ctrl.scheduleFor(_now.add(const Duration(days: 1)));
@@ -640,6 +640,7 @@ class _PrayersTabState extends State<PrayersTab> {
         return Scaffold(
           backgroundColor: Colors.transparent,
           body: SafeArea(
+            bottom: false,
             child: Column(
               children: [
                 // Top Mawaqit Sub-Navigation Bar: Prières | Mosquées | Azkar | Qibla AR
@@ -714,7 +715,7 @@ class _PrayersTabState extends State<PrayersTab> {
     final hijri = PrayerTimesCalculator.gregorianToHijri(_now);
     final greg = PrayerTimesCalculator.formatGregorianFr(_now);
     final hasMiniPlayer = AudioPlayerController.instance.hasTrack;
-    final bottomPad = hasMiniPlayer ? 185.0 : 120.0;
+    final bottomPad = hasMiniPlayer ? 210.0 : 116.0;
     final mosque = _ctrl.selectedMosque;
 
     return ListView(
